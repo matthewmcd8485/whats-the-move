@@ -74,8 +74,12 @@ final class DatabaseManager: @unchecked Sendable {
     public func createUser(_ user: User) async throws {
         try await db.collection(FirestoreKeys.Collection.users).document(user.uid).setData([
             FirestoreKeys.User.name : user.name,
-            FirestoreKeys.User.phoneNumber : user.phoneNumber,
-            FirestoreKeys.User.phoneKey : FirestoreKeys.User.phoneKey(from: user.phoneNumber),
+            // Normalized here rather than trusted from the caller, so the
+            // number a profile shows and the keys it's found by can't
+            // disagree about what number this is.
+            FirestoreKeys.User.phoneNumber : PhoneNumbers.display(user.phoneNumber),
+            FirestoreKeys.User.phoneKey : PhoneNumbers.key(from: user.phoneNumber),
+            FirestoreKeys.User.phoneKeys : PhoneNumbers.matchKeys(for: user.phoneNumber),
             FirestoreKeys.User.userIdentifier : user.uid,
             FirestoreKeys.User.fcmToken : user.fcmToken,
             FirestoreKeys.User.status : user.status,
@@ -95,6 +99,20 @@ final class DatabaseManager: @unchecked Sendable {
     public func updateUserName(uid: String, name: String) async throws {
         try await db.collection(FirestoreKeys.Collection.users).document(uid).setData([
             FirestoreKeys.User.name : name
+        ], merge: true)
+    }
+
+    /// Rewrites the number this account is found by, in today's format.
+    ///
+    /// Called on sign-in rather than only at sign-up, so an account created
+    /// before the keys were E.164 — or before `Phone Keys` existed at all —
+    /// repairs itself the next time its owner opens the app, instead of every
+    /// account having to wait on `functions/scripts/migrate.js`.
+    public func refreshPhoneNumber(uid: String, phoneNumber: String) async throws {
+        try await db.collection(FirestoreKeys.Collection.users).document(uid).setData([
+            FirestoreKeys.User.phoneNumber : PhoneNumbers.display(phoneNumber),
+            FirestoreKeys.User.phoneKey : PhoneNumbers.key(from: phoneNumber),
+            FirestoreKeys.User.phoneKeys : PhoneNumbers.matchKeys(for: phoneNumber)
         ], merge: true)
     }
     
@@ -139,6 +157,7 @@ final class DatabaseManager: @unchecked Sendable {
             // anyone's address book. Writing the marker here would have made
             // every deleted account collide on one key.
             FirestoreKeys.User.phoneKey : "",
+            FirestoreKeys.User.phoneKeys : [String](),
             FirestoreKeys.User.profileImageURL : deletedMarker,
             // `Joined` is deliberately left alone. It's a date, and stamping
             // prose into it made the field hold two different kinds of value
@@ -458,14 +477,34 @@ final class DatabaseManager: @unchecked Sendable {
     /// `users`. The function returns only the accounts that matched, with the
     /// `FCM Token` field blanked out.
     ///
-    /// Accepts numbers in any format; normalization to the last 10 digits
-    /// happens on both sides.
-    public func findUsers(phoneNumbers: [String]) async throws -> [PhoneMatch] {
-        guard !phoneNumbers.isEmpty else { return [] }
+    /// Takes match keys rather than raw numbers. Turning "(630) 870-6109"
+    /// into a number needs to know which country it was written in, and the
+    /// device knows that — see `PhoneNumbers.defaultRegion` — where a function
+    /// running in us-central1 would only be guessing.
+    public func findUsers(matchKeys: [String]) async throws -> [PhoneMatch] {
+        let keys = Array(Set(matchKeys.filter { !$0.isEmpty }))
+        guard !keys.isEmpty else { return [] }
 
+        // Split across calls rather than sent as one: the function caps how
+        // many keys a request may carry, and a large address book now sends
+        // up to two keys per contact. Over the cap it answered with an error,
+        // which failed the whole import rather than costing a second trip.
+        var matches: [PhoneMatch] = []
+        for start in stride(from: 0, to: keys.count, by: Self.keysPerCall) {
+            let chunk = Array(keys[start ..< min(start + Self.keysPerCall, keys.count)])
+            matches += try await requestMatches(for: chunk)
+        }
+        return matches
+    }
+
+    /// Keys per call to `findUsersByPhone`, comfortably under the cap the
+    /// function itself enforces.
+    private static let keysPerCall = 1_000
+
+    private func requestMatches(for keys: [String]) async throws -> [PhoneMatch] {
         let response = try await functions
             .httpsCallable("findUsersByPhone")
-            .call(["phoneNumbers": phoneNumbers])
+            .call(["phoneNumbers": keys])
 
         // The callable hands back `{ matches: [...] }` as untyped JSON, so it
         // makes the round trip through JSONSerialization to reach `Decodable`.
@@ -480,7 +519,13 @@ final class DatabaseManager: @unchecked Sendable {
 
     /// A single account by phone number, for the add-friend search.
     public func findUser(phoneNumber: String) async throws -> User {
-        guard let match = try await findUsers(phoneNumbers: [phoneNumber]).first else {
+        let canonical = PhoneNumbers.key(from: phoneNumber)
+        let found = try await findUsers(matchKeys: PhoneNumbers.matchKeys(for: phoneNumber))
+
+        // Prefer the account keyed the way we asked. A second result can only
+        // have come from the last-10-digit fallback, and for a number outside
+        // the US those last ten digits may well belong to someone else.
+        guard let match = found.first(where: { $0.phoneKey == canonical }) ?? found.first else {
             throw DatabaseError.failedToFetch
         }
         return match.profile

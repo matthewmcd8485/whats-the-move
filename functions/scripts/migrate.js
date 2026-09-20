@@ -9,9 +9,16 @@
  *
  * Steps:
  *
- *   1. `Phone Key` on every user document — the last 10 digits of their phone
- *      number. `findUsersByPhone` queries this field, so contact matching and
- *      the add-friend search both find nobody until it exists.
+ *   1. `Phone Key` and `Phone Keys` on every user document. `findUsersByPhone`
+ *      queries these, so contact matching and the add-friend search both find
+ *      nobody until they exist.
+ *
+ *      `Phone Key` was the last ten digits of the number and is now the whole
+ *      thing in E.164 without the "+" — ten digits is the length of a US
+ *      national number and nothing else, so the old scheme matched two
+ *      unrelated foreign numbers as readily as it matched one person written
+ *      two ways. `Phone Keys` holds both, so an account stays findable by a
+ *      build of the app that still asks the old way.
  *
  *   2. `Blocked On` from a preformatted string to a real Timestamp. Nothing
  *      reads the field today; this is so it's sortable if anything ever does.
@@ -56,9 +63,34 @@ const db = getFirestore();
 // Firestore caps a batch at 500 writes.
 const BATCH_LIMIT = 400;
 
+/**
+ * The canonical key: the number's digits, which for a number stored in
+ * international form is E.164 without the "+".
+ *
+ * No phone library here, on purpose. Every number in this collection was
+ * entered through a field that required a country code, so its digits already
+ * are the international number. One stored without a country code can't be
+ * repaired by guessing at a country from a laptop — its owner signing in
+ * again fixes it, which is what `refreshPhoneNumber` is for.
+ */
 function phoneKey(raw) {
   if (typeof raw !== "string") return "";
-  return raw.replace(/\D/g, "").slice(-10);
+  if (!raw.trim().startsWith("+")) return "";
+  return raw.replace(/\D/g, "");
+}
+
+/** Everything the account should be findable by. Mirrors `candidateKeys` in index.js. */
+function phoneKeys(canonical) {
+  const legacy = canonical.slice(-10);
+  return legacy === canonical ? [canonical] : [canonical, legacy];
+}
+
+function sameKeys(current, wanted) {
+  return (
+    Array.isArray(current) &&
+    current.length === wanted.length &&
+    wanted.every((key) => current.includes(key))
+  );
 }
 
 /** Applies `updates` in chunked batches. */
@@ -85,7 +117,7 @@ async function commit(updates, label) {
 // MARK: - 1. Phone Key
 
 async function backfillPhoneKeys() {
-  console.log("Phone Key on users");
+  console.log("Phone Key / Phone Keys on users");
   const snapshot = await db.collection("users").get();
 
   const updates = [];
@@ -99,25 +131,29 @@ async function backfillPhoneKeys() {
     // included. Giving it a key would make every deleted account collide on
     // one value and show up as a contact match.
     if (name === "user deleted" || number === "user deleted") {
-      if (doc.get("Phone Key") !== "") {
-        updates.push({ ref: doc.ref, data: { "Phone Key": "" } });
+      if (doc.get("Phone Key") !== "" || !sameKeys(doc.get("Phone Keys"), [])) {
+        updates.push({ ref: doc.ref, data: { "Phone Key": "", "Phone Keys": [] } });
       }
       skippedDeleted++;
       continue;
     }
 
     const key = phoneKey(number);
-    if (key.length !== 10) {
-      console.warn(`  ! ${doc.id}: unusable phone number ${JSON.stringify(number)}`);
+    // Shorter than any country's number plus its dialling code, which in
+    // practice means the number was stored without one.
+    if (key.length < 7) {
+      console.warn(`  ! ${doc.id}: not an international number, ${JSON.stringify(number)}`);
       continue;
     }
-    if (doc.get("Phone Key") === key) continue;
 
-    updates.push({ ref: doc.ref, data: { "Phone Key": key } });
+    const keys = phoneKeys(key);
+    if (doc.get("Phone Key") === key && sameKeys(doc.get("Phone Keys"), keys)) continue;
+
+    updates.push({ ref: doc.ref, data: { "Phone Key": key, "Phone Keys": keys } });
   }
 
   console.log(`  ${snapshot.size} user(s), ${skippedDeleted} soft-deleted`);
-  await commit(updates, "Phone Key");
+  await commit(updates, "Phone Key / Phone Keys");
 }
 
 // MARK: - 2. Blocked On

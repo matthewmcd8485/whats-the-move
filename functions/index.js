@@ -83,10 +83,13 @@ const USER_FIELDS = {
   name: "Name",
   userIdentifier: "User Identifier",
   phoneNumber: "Phone Number",
-  // Last 10 digits of the phone number, which is the part that identifies a
-  // subscriber regardless of how the country code was written. Stored so
+  // The phone number in E.164 without the "+", e.g. "16308706109". Stored so
   // contact matching can be a query instead of a scan.
   phoneKey: "Phone Key",
+  // Every value this account can be found by: `phoneKey`, plus the last ten
+  // digits it used to be keyed by alone. Queried instead of `phoneKey` so one
+  // filter finds an account whichever scheme its document was written with.
+  phoneKeys: "Phone Keys",
   profileImageURL: "Profile Image URL",
   substatus: "Substatus",
   joined: "Joined",
@@ -523,13 +526,28 @@ exports.fanOutBoredResponse = onDocumentUpdated(
 // MARK: - Contact matching
 
 /**
- * Last 10 digits, which is the part that identifies a subscriber regardless of
- * how the country code was written. Mirrors `matchKey` in the app so that
- * "+16308706109", "16308706109" and "6308706109" all collide on one value.
+ * The values to look for, given one entry from a caller.
+ *
+ * The app sends keys it has already worked out with PhoneNumberKit — it knows
+ * which country a contact saved as "(630) 870-6109" belongs to and this
+ * function doesn't — so the digits are taken as they arrive. The last ten are
+ * added as a second candidate for two reasons: a document that
+ * `scripts/migrate.js` hasn't reached is still keyed that way, and a build of
+ * the app from before the rework sends the number rather than a key.
+ *
+ * Deliberately no parsing here. Guessing a country from us-central1 is how
+ * "+44 7911 123456" and a US number ending 911-123456 would become the same
+ * person.
  */
-function phoneKey(raw) {
-  if (typeof raw !== "string") return "";
-  return raw.replace(/\D/g, "").slice(-10);
+function candidateKeys(raw) {
+  if (typeof raw !== "string") return [];
+
+  const digits = raw.replace(/\D/g, "");
+  // Short enough to be an extension or a shortcode rather than a subscriber.
+  if (digits.length < 7) return [];
+
+  const legacy = digits.slice(-10);
+  return legacy === digits ? [digits] : [digits, legacy];
 }
 
 /** The subset of a user document that's safe to hand another account. */
@@ -562,9 +580,9 @@ function publicProfile(doc) {
  * a client-side query over the same collection. The security rules now deny
  * `list` on `users`, so this is the only way in.
  *
- * Takes `{ phoneNumbers: string[] }` in any format and returns
- * `{ matches: [{ phoneKey, profile }] }`, keyed so the caller can pair a result
- * back to the contact it came from.
+ * Takes `{ phoneNumbers: string[] }` — match keys from a current app, raw
+ * numbers from an older one — and returns `{ matches: [{ phoneKey, profile }] }`,
+ * keyed so the caller can pair a result back to the contact it came from.
  */
 exports.findUsersByPhone = onCall({ region: REGION }, async (request) => {
   if (!request.auth) {
@@ -577,13 +595,14 @@ exports.findUsersByPhone = onCall({ region: REGION }, async (request) => {
   }
 
   // A full address book is a legitimate request, but it shouldn't be unbounded:
-  // each batch of 30 is a query, so this caps one call's cost.
+  // each batch of 30 is a query, so this caps one call's cost. The app splits
+  // a large address book across calls rather than hitting this.
   const MAX_NUMBERS = 3000;
   if (raw.length > MAX_NUMBERS) {
     throw new HttpsError("invalid-argument", `At most ${MAX_NUMBERS} numbers per call.`);
   }
 
-  const keys = [...new Set(raw.map(phoneKey).filter((key) => key.length === 10))];
+  const keys = [...new Set(raw.flatMap(candidateKeys))];
   if (keys.length === 0) {
     return { matches: [] };
   }
@@ -594,18 +613,35 @@ exports.findUsersByPhone = onCall({ region: REGION }, async (request) => {
     chunks.push(keys.slice(i, i + IN_FILTER_LIMIT));
   }
 
+  // Two filters per chunk, because either side of this may be mid-migration
+  // and each covers what the other can't:
+  //
+  //   `Phone Keys` catches an account whose document has been rewritten but
+  //   whose caller hasn't been — an old build sends "6308706109" and the
+  //   document is now keyed "16308706109", but it still lists both.
+  //
+  //   `Phone Key` catches the reverse: a document `scripts/migrate.js` hasn't
+  //   reached has no `Phone Keys` at all, and is found only because the app
+  //   sends the last ten digits alongside the real key.
+  //
+  // The second one can go once every document has the array.
+  const users = db.collection(COLLECTIONS.users);
   const snapshots = await Promise.all(
-    chunks.map((chunk) =>
-      db.collection(COLLECTIONS.users).where(USER_FIELDS.phoneKey, "in", chunk).get(),
-    ),
+    chunks.flatMap((chunk) => [
+      users.where(USER_FIELDS.phoneKeys, "array-contains-any", chunk).get(),
+      users.where(USER_FIELDS.phoneKey, "in", chunk).get(),
+    ]),
   );
 
   const matches = [];
   const seen = new Set();
   for (const snapshot of snapshots) {
     for (const doc of snapshot.docs) {
+      // Answered with the account's canonical key, not whichever candidate
+      // found it, so the app can tell an exact match from one that only met
+      // on the last ten digits.
       const key = doc.get(USER_FIELDS.phoneKey);
-      if (typeof key !== "string" || seen.has(key)) continue;
+      if (typeof key !== "string" || key === "" || seen.has(key)) continue;
       // A soft-deleted account is a tombstone, not someone to offer as a
       // friend.
       if (doc.get(USER_FIELDS.name) === "user deleted") continue;
@@ -616,7 +652,7 @@ exports.findUsersByPhone = onCall({ region: REGION }, async (request) => {
 
   logger.info("Phone match complete", {
     requested: keys.length,
-    queries: chunks.length,
+    queries: snapshots.length,
     matched: matches.length,
   });
 

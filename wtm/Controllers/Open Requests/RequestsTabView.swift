@@ -517,6 +517,22 @@ struct RequestDetailView: View {
                 }
             }
         }
+        .navigationDestination(
+            isPresented: Binding(get: { responseEdit != nil }, set: { if !$0 { responseEdit = nil } })
+        ) {
+            responseEditor
+        }
+        .task { await model.load(group: group, request: request, notifiedResponse: notifiedResponse) }
+        .onAppear(perform: followNotifiedResponse)
+        .sheet(isPresented: $showExtend) {
+            ExtendRequestView(currentExpiry: request.expiresAt) { newExpiry in
+                setExpiry(to: newExpiry, isEnding: false)
+            }
+        }
+        // Everything that stays blue goes above this line; the alerts and
+        // dialogs below it pick up the neutral tint `plainDialogButtons` puts
+        // in the environment, which is why they're grouped at the end.
+        .tint(.wtmDarkBlue)
         // Still here for the other way in — tapping your own row, which can't
         // open a Menu programmatically.
         .confirmationDialog("change your response", isPresented: $showStatusChoice, titleVisibility: .visible) {
@@ -525,13 +541,6 @@ struct RequestDetailView: View {
         } message: {
             Text("are you free today?")
         }
-        .navigationDestination(
-            isPresented: Binding(get: { responseEdit != nil }, set: { if !$0 { responseEdit = nil } })
-        ) {
-            responseEditor
-        }
-        .task { await model.load(group: group, request: request, notifiedResponse: notifiedResponse) }
-        .onAppear(perform: followNotifiedResponse)
         .alert("error loading request", isPresented: Bindable(model).failed) {
             Button("okay") { dismiss() }
         } message: {
@@ -550,11 +559,7 @@ struct RequestDetailView: View {
         } message: {
             Text("this expires it right now and takes it off everyone's list.\n\nthere's no undoing it.")
         }
-        .sheet(isPresented: $showExtend) {
-            ExtendRequestView(currentExpiry: request.expiresAt) { newExpiry in
-                setExpiry(to: newExpiry, isEnding: false)
-            }
-        }
+        .plainDialogButtons()
     }
 
     /// The expiry actions, in the order they're most likely to be wanted:
@@ -974,11 +979,15 @@ struct CustomResponseView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("ok, potty mouth", isPresented: $showProfanityWarning) {
             Button("fine", role: .cancel) {}
         } message: {
             Text("there are some less-than-ideal words in there.\n\nyour friends get this as a notification, so keep it clean — or turn on explicit mode in settings.")
         }
+        .plainDialogButtons()
         .onAppear { isWriting = true }
     }
 

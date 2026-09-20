@@ -59,6 +59,9 @@ struct DeleteAccountView: View {
         // The navigation bar's back button is hidden while the deletion is in
         // flight so the flow can't be abandoned midway through.
         .navigationBarBackButtonHidden(isWorking)
+        // Restores the blue for everything above it, so only the alerts below
+        // pick up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("check your messages", isPresented: $showReauthAlert) {
             TextField("ex. 123456", text: $verificationCode)
                 .keyboardType(.numberPad)
@@ -76,6 +79,7 @@ struct DeleteAccountView: View {
         } message: {
             Text(errorMessage ?? "something went wrong.")
         }
+        .plainDialogButtons()
     }
 
     private var workingFooter: some View {
@@ -123,7 +127,12 @@ struct DeleteAccountView: View {
             return
         }
         isWorking = true
-        PhoneAuthProvider.provider().verifyPhoneNumber(phoneNumber, uiDelegate: nil) { id, error in
+        // Normalized on the way out: an install that signed in before numbers
+        // were stored as E.164 still has the formatted version in its
+        // Keychain, and this is the one call that can't be retried a
+        // different way.
+        let verifying = PhoneNumbers.e164(phoneNumber) ?? phoneNumber
+        PhoneAuthProvider.provider().verifyPhoneNumber(verifying, uiDelegate: nil) { id, error in
             DispatchQueue.main.async {
                 if let error = error {
                     print(error.localizedDescription)

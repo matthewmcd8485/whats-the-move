@@ -31,7 +31,7 @@ import UserNotifications
 
 enum OnboardingError: LocalizedError {
     case emptyPhoneNumber
-    case missingPlusPrefix
+    case invalidPhoneNumber
     case emptyCode
     case missingVerificationID
     case emptyName
@@ -46,8 +46,8 @@ enum OnboardingError: LocalizedError {
         switch self {
         case .emptyPhoneNumber:
             "please enter your phone number in the field."
-        case .missingPlusPrefix:
-            "please include the \"+\" at the beginning of the phone number."
+        case .invalidPhoneNumber:
+            "that doesn't look like a phone number we can reach. check the country and try again."
         case .emptyCode:
             "please enter the verification code that was sent to your phone."
         case .missingVerificationID:
@@ -73,7 +73,7 @@ enum OnboardingError: LocalizedError {
     var alertTitle: String {
         switch self {
         case .emptyPhoneNumber: "no phone number"
-        case .missingPlusPrefix: "incorrect formatting"
+        case .invalidPhoneNumber: "incorrect formatting"
         case .emptyCode: "no code entered"
         case .missingVerificationID: "verification expired"
         case .emptyName: "no name provided"
@@ -115,14 +115,21 @@ final class OnboardingModel {
 
     func sendVerificationCode() async throws {
         let entered = phoneNumber.trimmingCharacters(in: .whitespaces)
-        guard !entered.isEmpty else { throw OnboardingError.emptyPhoneNumber }
-        guard entered.hasPrefix("+") else { throw OnboardingError.missingPlusPrefix }
+        guard entered.contains(where: \.isNumber) else { throw OnboardingError.emptyPhoneNumber }
+
+        // The field formats as you type, so what's in `entered` is something
+        // like "+1 (630) 870-6109". Firebase wants E.164 and so does every
+        // comparison the app makes later, so the number is normalized once
+        // here and the formatted version is never stored.
+        guard let e164 = PhoneNumbers.e164(entered) else {
+            throw OnboardingError.invalidPhoneNumber
+        }
 
         Auth.auth().languageCode = "en"
-        SecureStorage.phoneNumber = entered
+        SecureStorage.phoneNumber = e164
 
         let id = try await run {
-            try await PhoneAuthProvider.provider().verifyPhoneNumber(entered, uiDelegate: nil)
+            try await PhoneAuthProvider.provider().verifyPhoneNumber(e164, uiDelegate: nil)
         }
         verificationID = id
     }
@@ -156,6 +163,15 @@ final class OnboardingModel {
         }
 
         cacheProfile(user)
+
+        // Signing in is the one moment the app holds a verified number for an
+        // existing account, so it's where a document still keyed the old way
+        // gets rewritten. Failure is ignored: it costs this person nothing
+        // today — they'd just stay harder for their contacts to find.
+        if let verified = SecureStorage.phoneNumber {
+            try? await database.refreshPhoneNumber(uid: signIn.uid, phoneNumber: verified)
+        }
+
         await hydrateAccount(uid: signIn.uid, profileImageURL: user.profileImageURL)
 
         // An existing account on a fresh install has never seen the system

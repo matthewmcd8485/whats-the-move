@@ -58,6 +58,9 @@ struct OnboardingFlowView: View {
         } message: {
             Text(model.activeError?.errorDescription ?? "")
         }
+        // The `.tint(.wtmDarkBlue)` above keeps the flow itself blue; this
+        // only reaches the alert, which sits outside it in the chain.
+        .plainDialogButtons()
     }
 
     @ViewBuilder

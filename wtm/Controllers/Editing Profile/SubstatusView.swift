@@ -60,11 +60,15 @@ struct SubstatusView: View {
         // Block a second tap while the write is in flight; the old version let
         // you queue up several.
         .disabled(isSaving)
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("couldn't save", isPresented: $saveFailed) {
             Button("okay", role: .cancel) {}
         } message: {
             Text("we couldn't update your status. please try again.")
         }
+        .plainDialogButtons()
     }
 
     private func save(_ substatus: String) {

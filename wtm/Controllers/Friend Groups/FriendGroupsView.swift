@@ -61,6 +61,9 @@ struct FriendGroupsView: View {
                 .accessibilityLabel("new group")
             }
         }
+        // Restores the blue for everything above it, so only the alerts below
+        // pick up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("name group", isPresented: $showNameAlert) {
             TextField("ex. the dream team", text: $newGroupName)
                 .textInputAutocapitalization(.never)
@@ -79,6 +82,7 @@ struct FriendGroupsView: View {
         } message: {
             Text("there are some less-than-ideal words used in your group name. please make sure it is appropriate.")
         }
+        .plainDialogButtons()
     }
 
     @ViewBuilder

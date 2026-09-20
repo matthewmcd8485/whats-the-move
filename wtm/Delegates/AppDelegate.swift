@@ -48,9 +48,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate, MessagingDelegate {
     /// action's style rather than from the tint, so "delete account" and
     /// "log out" still read as the dangerous ones.
     ///
-    /// Done through the appearance proxy because SwiftUI's `.alert` reads its
-    /// tint from the presenting view's environment — the only way to reach it
-    /// from SwiftUI would be to re-tint the whole app.
+    /// This covers the alerts raised from UIKit — `AlertManager`'s. It does
+    /// *not* reach SwiftUI's `.alert`: SwiftUI sets the tint on the alert
+    /// controller itself, from the environment the presentation modifier was
+    /// attached in, and that beats the appearance proxy. Those are handled by
+    /// `plainDialogButtons()` at each call site instead.
     private func configureAlertAppearance() {
         UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = .label
     }

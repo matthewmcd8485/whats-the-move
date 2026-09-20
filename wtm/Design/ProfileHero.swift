@@ -178,9 +178,15 @@ struct StatusPill: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            // Filled and flat rather than the hierarchical outline used in
+            // list rows: against the pill's pale wash a solid glyph reads as
+            // part of the badge instead of a faint sticker on top of it.
+            // `nosign` has no fill variant and falls back to itself, which is
+            // already solid enough to match.
             Image(systemName: status.iconName)
                 .font(.system(size: 18, weight: .regular))
-                .symbolRenderingMode(.hierarchical)
+                .symbolVariant(.fill)
+                .symbolRenderingMode(.monochrome)
                 .foregroundStyle(Color(status.iconColorName))
 
             // Falls back to the status name on the rare profile with no

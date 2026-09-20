@@ -13,6 +13,7 @@
 
 import SwiftUI
 import Contacts
+import ContactsUI
 
 // MARK: - Model
 
@@ -26,24 +27,54 @@ final class ImportContactsModel {
         let phoneNumber: String
     }
 
+    /// How much of the address book the screen was allowed to read.
+    ///
+    /// Without this the screen couldn't tell "nobody you know is on wtm" from
+    /// "iOS only handed us four contacts", and said the former in both cases.
+    enum Access {
+        case full
+        /// iOS 18's partial grant: only the contacts the person picked are
+        /// visible, so a short list is expected rather than meaningful.
+        case limited
+        case denied
+    }
+
     var matches: [Match] = []
+    var access: Access = .full
     var isLoading = true
     var failed = false
+    /// Contacts with accounts who are already friends. Counted rather than
+    /// listed, so the empty state can say "nobody new" instead of implying
+    /// none of your contacts are here.
+    var alreadyFriends = 0
 
     func load() async {
+        isLoading = true
+        matches = []
+        alreadyFriends = 0
         defer { isLoading = false }
 
-        // Reading the address book touches the Contacts framework, so keep it
-        // off the main actor.
+        guard await resolveAccess() else { return }
+
+        // Read off the main actor, and with it the parsing: an address book
+        // is a few thousand numbers and each one has to be read against a
+        // country's numbering plan before it can be compared to anything.
+        let region = PhoneNumbers.defaultRegion
         let contacts = await Task.detached { () -> [ContactSnapshot] in
-            PhoneContacts.getContacts(filter: .message).flatMap { contact in
-                contact.phoneNumbers.compactMap { number in
-                    let digits = number.value.stringValue.filter(\.isNumber)
-                    guard !digits.isEmpty else { return nil }
+            let entries = PhoneContacts.getContacts(filter: .message).flatMap { contact in
+                contact.phoneNumbers.compactMap { number -> (name: String, raw: String)? in
+                    let raw = number.value.stringValue
+                    guard raw.contains(where: \.isNumber) else { return nil }
                     let name = "\(contact.givenName) \(contact.familyName)"
                         .trimmingCharacters(in: .whitespaces)
-                    return ContactSnapshot(name: name, digits: digits)
+                    return (name, raw)
                 }
+            }
+
+            let keysByNumber = PhoneNumbers.matchKeys(forAll: entries.map(\.raw), region: region)
+            return entries.compactMap { entry in
+                guard let keys = keysByNumber[entry.raw], !keys.isEmpty else { return nil }
+                return ContactSnapshot(name: entry.name, keys: keys)
             }
         }.value
 
@@ -53,17 +84,14 @@ final class ImportContactsModel {
         // account in the database and compare locally, which cost a read per
         // account per import; the `findUsersByPhone` function returns only the
         // numbers that actually belong to someone.
-        let myKey = Self.matchKey(SecureStorage.phoneNumber ?? "")
-        let numbers = Array(Set(contacts.map(\.digits))).filter {
-            let key = Self.matchKey($0)
-            return key.count == 10 && key != myKey
-        }
+        let myKey = PhoneNumbers.key(from: SecureStorage.phoneNumber ?? "", region: region)
+        let keys = Array(Set(contacts.flatMap(\.keys))).filter { $0 != myKey }
 
-        guard !numbers.isEmpty else { return }
+        guard !keys.isEmpty else { return }
 
         let accountsByKey: [String: User]
         do {
-            let found = try await DatabaseManager.shared.findUsers(phoneNumbers: numbers)
+            let found = try await DatabaseManager.shared.findUsers(matchKeys: keys)
             accountsByKey = Dictionary(
                 found.map { ($0.phoneKey, $0.profile) },
                 uniquingKeysWith: { first, _ in first }
@@ -81,31 +109,62 @@ final class ImportContactsModel {
         var found: [Match] = []
 
         for contact in contacts {
-            let key = Self.matchKey(contact.digits)
-            guard let account = accountsByKey[key],
-                  seen.insert(key).inserted
+            // A contact carries more than one key while accounts are still
+            // being moved onto the new scheme; whichever one the account
+            // answered to identifies it.
+            guard let key = contact.keys.first(where: { accountsByKey[$0] != nil }),
+                  let account = accountsByKey[key],
+                  seen.insert(account.uid).inserted
             else { continue }
+
+            // The screen offers people to add, and the subtitle promises as
+            // much, but every match was listed — so existing friends filled
+            // the list and tapping one only led to "you're already friends".
+            guard !LocalCacheManager.shared.isCachedFriend(uid: account.uid) else {
+                alreadyFriends += 1
+                continue
+            }
+
             found.append(Match(id: account.uid, name: contact.name, phoneNumber: account.phoneNumber))
         }
 
         matches = found.sorted { $0.name.sortsBefore($1.name) }
     }
 
-    /// Last 10 digits, which is the part that identifies a subscriber
-    /// regardless of how the country code was written.
+    /// Records what the address book will give us, and reports whether it's
+    /// worth reading at all.
     ///
-    /// Mirrors `phoneKey` in `functions/index.js` and
-    /// `FirestoreKeys.User.phoneKey(from:)`; the function returns results keyed
-    /// this way, so the three have to agree.
-    private static func matchKey(_ raw: String) -> String {
-        let digits = raw.filter(\.isNumber)
-        return String(digits.suffix(10))
+    /// Asked for explicitly instead of letting the first fetch trigger the
+    /// prompt: the implicit one blocks the fetch, and a refusal came back
+    /// looking identical to an address book where nobody has an account.
+    private func resolveAccess() async -> Bool {
+        var status = CNContactStore.authorizationStatus(for: .contacts)
+
+        if status == .notDetermined {
+            _ = try? await CNContactStore().requestAccess(for: .contacts)
+            status = CNContactStore.authorizationStatus(for: .contacts)
+        }
+
+        switch status {
+        case .authorized:
+            access = .full
+        case .limited:
+            access = .limited
+        default:
+            access = .denied
+        }
+
+        return access != .denied
     }
 
     /// Sendable snapshot so contact data can cross out of the detached task.
+    ///
+    /// Carries the keys rather than the number: parsing happens in the same
+    /// pass that reads the address book, and nothing after that cares how the
+    /// number was written.
     struct ContactSnapshot: Sendable {
         let name: String
-        let digits: String
+        let keys: [String]
     }
 }
 
@@ -116,6 +175,7 @@ struct ImportContactsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = ImportContactsModel()
+    @State private var showAccessPicker = false
 
     var body: some View {
         ScreenScaffold(
@@ -130,24 +190,36 @@ struct ImportContactsView: View {
                 .padding(.top, 16)
 
             content
+
+            if !model.isLoading, model.access == .limited {
+                limitedAccessFooter
+            }
         }
         .task { await model.load() }
+        // Lets someone on a partial grant hand over more contacts without a
+        // trip to Settings, which is the only other way to widen it.
+        .contactAccessPicker(isPresented: $showAccessPicker) { _ in
+            Task { await model.load() }
+        }
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("error loading contacts", isPresented: Bindable(model).failed) {
             Button("okay") { dismiss() }
         } message: {
             Text("something went wrong when loading your contacts.")
         }
+        .plainDialogButtons()
     }
 
     @ViewBuilder
     private var content: some View {
         if model.isLoading {
             CenteredMessage(text: "loading...", color: .wtmDarkBlue)
+        } else if model.access == .denied {
+            deniedState
         } else if model.matches.isEmpty {
-            CenteredMessage(
-                text: "we couldn't find any users in your contacts list.\n\ndon't worry, though. we won't judge you for having no friends.",
-                font: .wtmRegular(15, relativeTo: .subheadline)
-            )
+            CenteredMessage(text: emptyMessage, font: .wtmRegular(15, relativeTo: .subheadline))
         } else {
             List(model.matches) { match in
                 Button {
@@ -176,6 +248,45 @@ struct ImportContactsView: View {
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
         }
+    }
+
+    private var deniedState: some View {
+        VStack(spacing: 16) {
+            CenteredMessage(
+                text: "we can't see your contacts.\n\nlet us look at them in settings and we'll find your friends for you.",
+                font: .wtmRegular(15, relativeTo: .subheadline)
+            )
+
+            PrimaryActionButton(title: "open settings") {
+                guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                UIApplication.shared.open(url)
+            }
+            .padding(.horizontal, WTMLayout.sideMargin)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private var limitedAccessFooter: some View {
+        VStack(spacing: 8) {
+            Text("you've only shared some of your contacts with us, so this list isn't everyone.")
+                .font(.wtmRegular(13, relativeTo: .footnote))
+                .foregroundStyle(Color.wtmSecondaryLabel)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            PrimaryActionButton(title: "share more contacts") { showAccessPicker = true }
+        }
+        .padding(.horizontal, WTMLayout.sideMargin)
+        .padding(.bottom, 24)
+    }
+
+    /// Told apart so the joke doesn't land on someone whose contacts are all
+    /// already friends — the list is empty for opposite reasons.
+    private var emptyMessage: String {
+        if model.alreadyFriends > 0 {
+            return "everyone in your contacts who's on wtm is already your friend.\n\nlook at you, all sociable."
+        }
+        return "we couldn't find any users in your contacts list.\n\ndon't worry, though. we won't judge you for having no friends."
     }
 }
 

@@ -52,6 +52,9 @@ struct WelcomeStep: View {
                 UserDefaults.standard.set("No profile image yet", forKey: "profileImageURL")
             }
         }
+        // Restores the blue for everything above it, so only the dialog below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .confirmationDialog(
             "agree before continuing",
             isPresented: $showTermsPrompt,
@@ -68,6 +71,7 @@ struct WelcomeStep: View {
         } message: {
             Text("by using this app, you agree to abide by the rules established in the privacy policy and terms & conditions.")
         }
+        .plainDialogButtons()
     }
 
     private func open(_ urlString: String) {

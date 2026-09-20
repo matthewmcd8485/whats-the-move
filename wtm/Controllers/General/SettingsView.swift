@@ -37,6 +37,9 @@ struct SettingsView: View {
         .background(Color.wtmBackground)
         .scrollBounceBehavior(.basedOnSize)
         .symbolRenderingMode(.hierarchical)
+        // Restores the blue for everything above it, so only the alerts below
+        // pick up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("log out", isPresented: $showLogOutConfirm) {
             Button("cancel", role: .cancel) {}
             Button("log out") { performLogOut() }
@@ -64,6 +67,7 @@ struct SettingsView: View {
         } message: {
             Text("explicit mode isn't finished yet.\n\nwe'll remember that you want it, but nothing gets any saltier until it ships.")
         }
+        .plainDialogButtons()
     }
 
     private var header: some View {

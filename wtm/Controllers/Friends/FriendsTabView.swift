@@ -175,6 +175,9 @@ struct RequestsView: View {
             content
         }
         .task { await model.load() }
+        // Restores the blue for everything above it, so only the dialog below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .confirmationDialog(
             "wow, you have friends!",
             isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
@@ -189,6 +192,7 @@ struct RequestsView: View {
         } message: { request in
             Text("add \(request.name) as a friend?")
         }
+        .plainDialogButtons()
     }
 
     @ViewBuilder
@@ -265,26 +269,36 @@ struct AddFriendsView: View {
         }
         .contentShape(.rect)
         .onTapGesture(perform: dismissKeyboard)
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert(errorTitle, isPresented: $showError) {
             Button("okay", role: .cancel) {}
         } message: {
             Text(errorMessage)
         }
+        .plainDialogButtons()
     }
 
     private func search() {
         let entered = phoneNumber.trimmingCharacters(in: .whitespaces)
 
-        guard !entered.isEmpty, entered != "+1" else {
+        guard entered.contains(where: \.isNumber) else {
             return fail("no phone number entered", "please enter a number before continuing.")
         }
-        guard entered.hasPrefix("+") else {
-            return fail("incorrect formatting", "please include the \"+\" at the beginning of the phone number.")
+        // Asked of the numbering plan rather than of the string. The old
+        // check was a "+" prefix, which passed "+" followed by anything and
+        // failed a perfectly good number typed without a country code.
+        guard PhoneNumbers.isValid(entered) else {
+            return fail("incorrect formatting", "that doesn't look like a phone number we can reach. check the country and try again.")
         }
-        guard entered != SecureStorage.phoneNumber else {
+        guard !PhoneNumbers.same(entered, SecureStorage.phoneNumber ?? "") else {
             return fail("slow your roll", "you can't add yourself as a friend.\nmaybe try making real ones?")
         }
-        onSearch(entered)
+
+        // Handed on in E.164 so the next screen searches for a number rather
+        // than for the particular way this one was typed.
+        onSearch(PhoneNumbers.e164(entered) ?? entered)
     }
 
     private func fail(_ title: String, _ message: String) {
@@ -399,6 +413,9 @@ struct FriendVerifyView: View {
                 showAlert = true
             }
         }
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert(alert?.title ?? "", isPresented: $showAlert) {
             Button("okay") {
                 // Every alert on this screen ends the flow one way or another.
@@ -407,6 +424,7 @@ struct FriendVerifyView: View {
         } message: {
             Text(alert?.message ?? "")
         }
+        .plainDialogButtons()
     }
 
     private func addFriend() {
@@ -475,11 +493,15 @@ struct FriendDetailView: View {
                 }
             }
         .task { await load() }
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert(alert?.title ?? "", isPresented: $showAlert) {
             Button("rude, but okay") { dismiss() }
         } message: {
             Text(alert?.message ?? "")
         }
+        .plainDialogButtons()
     }
 
     @ViewBuilder
@@ -503,6 +525,10 @@ struct FriendDetailView: View {
     }
 
     /// The things about them that aren't on the picture, as a list under it.
+    ///
+    /// Tips aren't among them: the stars under their name already say it, and
+    /// spelling it out again a few points below was the same fact twice. Tap
+    /// the stars for what they mean.
     private func facts(about user: User) -> some View {
         VStack(spacing: 0) {
             factRow(icon: "phone", text: user.phoneNumber)
@@ -510,15 +536,6 @@ struct FriendDetailView: View {
             if !user.joinedTime.isEmpty {
                 Divider().padding(.leading, 54)
                 factRow(icon: "calendar", text: "joined \(user.joinedTime.lowercased())")
-            }
-
-            if user.tips > 0 {
-                Divider().padding(.leading, 54)
-                factRow(
-                    icon: "star.fill",
-                    text: user.tips == 1 ? "tipped the developer once" : "tipped the developer \(user.tips) times",
-                    tint: .wtmTipStar
-                )
             }
         }
         .padding(.vertical, 4)
@@ -532,12 +549,12 @@ struct FriendDetailView: View {
         .padding(.bottom, 24)
     }
 
-    private func factRow(icon: String, text: String, tint: Color = .wtmDarkBlue) -> some View {
+    private func factRow(icon: String, text: String) -> some View {
         HStack(spacing: 14) {
             Image(systemName: icon)
                 .font(.system(size: 18, weight: .regular))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(tint)
+                .foregroundStyle(Color.wtmDarkBlue)
                 .frame(width: 26)
 
             Text(text)
@@ -594,9 +611,25 @@ private struct FriendProfileHeader: View {
     /// toolbar buttons.
     private static let height: CGFloat = 450
 
+    @State private var showTipExplainer = false
+
     var body: some View {
         banner
             .overlay(alignment: .bottomLeading) { caption }
+            .tint(.wtmDarkBlue)
+            .alert("gold stars", isPresented: $showTipExplainer) {
+                Button("okay", role: .cancel) {}
+            } message: {
+                Text(tipExplanation)
+            }
+            .plainDialogButtons()
+    }
+
+    /// What the stars mean, in as many words as the person has stars.
+    private var tipExplanation: String {
+        let them = user.name.lowercased()
+        let trips = user.tips == 1 ? "once" : "\(user.tips) times"
+        return "a star for every time somebody's chipped in through the tip jar.\n\n\(them) has done it \(trips).\n\nif you'd like one of your own, the tip jar is in settings, under \"about this app\"."
     }
 
     /// Three layers: the blue floor, their picture once it's downloaded, and
@@ -650,7 +683,17 @@ private struct FriendProfileHeader: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
 
-            TipStarsView(count: user.tips, size: 17)
+            // Tappable, because the stars are now the only thing on the screen
+            // that says anything about tipping and a row of gold stars under
+            // somebody's name doesn't explain itself.
+            if user.tips > 0 {
+                Button { showTipExplainer = true } label: {
+                    TipStarsView(count: user.tips, size: 17)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("explains what the stars mean")
+            }
 
             if let status = Status(loaded: user.status) {
                 StatusPill(status: status, substatus: user.substatus)

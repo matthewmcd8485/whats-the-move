@@ -168,6 +168,9 @@ struct MyProfileView: View {
         }
         .onAppear { model.reload() }
         .task { await model.loadProfileImage() }
+        // Restores the blue for everything above it, so only the alerts below
+        // pick up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("change your name", isPresented: $isEditingName) {
             TextField("ex. joe schmoe", text: $draftName)
                 .textInputAutocapitalization(.never)
@@ -182,6 +185,7 @@ struct MyProfileView: View {
         } message: {
             Text(model.saveError ?? "")
         }
+        .plainDialogButtons()
     }
 
     // MARK: Header

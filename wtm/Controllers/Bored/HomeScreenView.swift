@@ -38,6 +38,9 @@ struct HomeScreenView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task { await checkForNewRelease() }
+        // Restores the blue for everything above it, so only the alerts below
+        // pick up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("no friends yet", isPresented: $showNoRecipientsAlert) {
             Button("okay", role: .cancel) {}
         } message: {
@@ -57,6 +60,7 @@ struct HomeScreenView: View {
         } message: {
             Text("\"wtm?\" v\(newVersionString) is now available on the app store. please visit the app store to update it!")
         }
+        .plainDialogButtons()
     }
 
     private func handleBoredTap() {

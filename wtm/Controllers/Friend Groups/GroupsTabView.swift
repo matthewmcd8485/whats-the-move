@@ -224,7 +224,67 @@ struct GroupDetailView: View {
     @State private var memberPendingRemoval: User?
     @State private var showAddPeople = false
 
+    // The screen and its seven dialogs are spread over three expressions:
+    // together in one chain they're more than the type-checker will take.
     var body: some View {
+        screenWithGroupActions
+            .alert("ok, potty mouth", isPresented: $showProfanity) {
+                Button("okay", role: .cancel) {}
+            } message: {
+                Text("there are some less-than-ideal words used in your group name. please make sure it is appropriate.")
+            }
+            .alert(notice?.title ?? "", isPresented: $showNotice) {
+                Button("okay", role: .cancel) {}
+            } message: {
+                Text(notice?.message ?? "")
+            }
+            .alert("group members not found", isPresented: Bindable(model).failed) {
+                Button("rude, but okay") { dismiss() }
+            } message: {
+                Text("we appear to be stuck inside a white void where your group members don't exist.\n\nor maybe you just don't have any friends?")
+            }
+            .plainDialogButtons()
+    }
+
+    private var screenWithGroupActions: some View {
+        screen
+            // Restores the blue for the screen above it, so only the dialogs
+            // below pick up the neutral tint `plainDialogButtons` puts in the
+            // environment.
+            .tint(.wtmDarkBlue)
+            .confirmationDialog("remove from group", item: $memberPendingRemoval, titleVisibility: .visible) { member in
+                Button("remove \(member.uid == SecureStorage.uid ? "you" : member.name.lowercased())", role: .destructive) {
+                    Task { await model.remove(member) }
+                }
+                Button("cancel", role: .cancel) {}
+            } message: { member in
+                Text("\(member.uid == SecureStorage.uid ? "you" : member.name.lowercased()) will no longer get bored requests sent to this group.")
+            }
+            // `errorMessage` was being set by `rename` and never shown anywhere.
+            .alert("something went wrong", item: Bindable(model).errorMessage) { _ in
+                Button("okay", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+            .alert("change group name", isPresented: $isRenaming) {
+                TextField("ex. the dream team", text: $draftName)
+                    .textInputAutocapitalization(.never)
+                Button("cancel", role: .cancel) {}
+                Button("save") { rename() }
+            } message: {
+                Text("enter a new name for the group.")
+            }
+            .confirmationDialog("leave group", isPresented: $showLeaveConfirm, titleVisibility: .visible) {
+                Button("leave", role: .destructive) {
+                    Task { if await model.leave() { dismiss() } }
+                }
+                Button("cancel", role: .cancel) {}
+            } message: {
+                Text("are you sure you want to leave this group?")
+            }
+    }
+
+    private var screen: some View {
         ScreenScaffold(title: model.group?.name.lowercased() ?? "group", scrolls: false) {
             content
         }
@@ -274,51 +334,6 @@ struct GroupDetailView: View {
                 existingUIDs: Set(model.group?.people ?? []),
                 onAdded: { Task { await model.load(groupID: groupID) } }
             )
-        }
-        .confirmationDialog("remove from group", item: $memberPendingRemoval, titleVisibility: .visible) { member in
-            Button("remove \(member.uid == SecureStorage.uid ? "you" : member.name.lowercased())", role: .destructive) {
-                Task { await model.remove(member) }
-            }
-            Button("cancel", role: .cancel) {}
-        } message: { member in
-            Text("\(member.uid == SecureStorage.uid ? "you" : member.name.lowercased()) will no longer get bored requests sent to this group.")
-        }
-        // `errorMessage` was being set by `rename` and never shown anywhere.
-        .alert("something went wrong", item: Bindable(model).errorMessage) { _ in
-            Button("okay", role: .cancel) {}
-        } message: { message in
-            Text(message)
-        }
-        .alert("change group name", isPresented: $isRenaming) {
-            TextField("ex. the dream team", text: $draftName)
-                .textInputAutocapitalization(.never)
-            Button("cancel", role: .cancel) {}
-            Button("save") { rename() }
-        } message: {
-            Text("enter a new name for the group.")
-        }
-        .confirmationDialog("leave group", isPresented: $showLeaveConfirm, titleVisibility: .visible) {
-            Button("leave", role: .destructive) {
-                Task { if await model.leave() { dismiss() } }
-            }
-            Button("cancel", role: .cancel) {}
-        } message: {
-            Text("are you sure you want to leave this group?")
-        }
-        .alert("ok, potty mouth", isPresented: $showProfanity) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text("there are some less-than-ideal words used in your group name. please make sure it is appropriate.")
-        }
-        .alert(notice?.title ?? "", isPresented: $showNotice) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text(notice?.message ?? "")
-        }
-        .alert("group members not found", isPresented: Bindable(model).failed) {
-            Button("rude, but okay") { dismiss() }
-        } message: {
-            Text("we appear to be stuck inside a white void where your group members don't exist.\n\nor maybe you just don't have any friends?")
         }
     }
 
@@ -451,11 +466,16 @@ struct AddPeopleView: View {
                 }
             }
             .task { await load() }
+            // Restores the blue for everything above it, so only the alert
+            // below picks up the neutral tint `plainDialogButtons` puts in
+            // the environment.
+            .tint(.wtmDarkBlue)
             .alert("error adding people", item: $errorMessage) { _ in
                 Button("okay", role: .cancel) {}
             } message: { message in
                 Text(message)
             }
+            .plainDialogButtons()
         }
         .tint(.wtmDarkBlue)
     }

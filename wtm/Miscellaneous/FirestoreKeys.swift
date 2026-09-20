@@ -22,13 +22,25 @@ enum FirestoreKeys {
     enum User {
         static let name = "Name"
         static let phoneNumber = "Phone Number"
-        /// Last 10 digits of the phone number — the part that identifies a
-        /// subscriber however the country code was written.
+        /// The account's phone number in E.164 without the "+", e.g.
+        /// "16308706109". See `PhoneNumbers.key(from:)`.
         ///
         /// Stored alongside the number so the `findUsersByPhone` function can
         /// match contacts with a query. Matching used to happen on the device,
         /// against every account in the database.
+        ///
+        /// Held to the last 10 digits until the international rework — which
+        /// is why `phoneKeys` exists rather than this field simply changing
+        /// meaning.
         static let phoneKey = "Phone Key"
+        /// Every value this account should be found by: `phoneKey`, plus the
+        /// last-10-digit key it used to be stored under.
+        ///
+        /// An array so one `array-contains-any` finds accounts whichever
+        /// scheme their document was written with — a document
+        /// `functions/scripts/migrate.js` hasn't reached yet is keyed the old
+        /// way, and a build still running the old app asks the old way.
+        static let phoneKeys = "Phone Keys"
         static let userIdentifier = "User Identifier"
         static let fcmToken = "FCM Token"
         static let status = "Status"
@@ -43,12 +55,6 @@ enum FirestoreKeys {
         /// for a star on a profile. Absent on every account that hasn't
         /// tipped, so readers default it to zero.
         static let tips = "Tips"
-
-        /// Last 10 digits of `raw`. Mirrors `phoneKey` in `functions/index.js`;
-        /// the two have to agree or contact matching silently finds nothing.
-        static func phoneKey(from raw: String) -> String {
-            String(raw.filter(\.isNumber).suffix(10))
-        }
     }
     
     enum Group {

@@ -36,6 +36,7 @@
 		C95AB34C305E2C8200B3865D /* ProfileSyncManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95AB34B305E2C8200B3865D /* ProfileSyncManager.swift */; };
 		C95AB34E305E32BE00B3865D /* ProfileHero.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95AB34D305E32BE00B3865D /* ProfileHero.swift */; };
 		C95AB350305F69FA00B3865D /* AvatarCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95AB34F305F69FA00B3865D /* AvatarCache.swift */; };
+		C95AB35230607E9200B3865D /* PhoneNumbers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C95AB35130607E9200B3865D /* PhoneNumbers.swift */; };
 		C975E24E3058EEB1002C84A8 /* DesignTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C975E24D3058EEB1002C84A8 /* DesignTokens.swift */; };
 		C975E2503058EEB5002C84A8 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C975E24F3058EEB5002C84A8 /* SharedViews.swift */; };
 		C975E2523058EEB9002C84A8 /* OnboardingScaffold.swift in Sources */ = {isa = PBXBuildFile; fileRef = C975E2513058EEB9002C84A8 /* OnboardingScaffold.swift */; };
@@ -180,6 +181,7 @@
 		C95AB34B305E2C8200B3865D /* ProfileSyncManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileSyncManager.swift; sourceTree = "<group>"; };
 		C95AB34D305E32BE00B3865D /* ProfileHero.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileHero.swift; sourceTree = "<group>"; };
 		C95AB34F305F69FA00B3865D /* AvatarCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarCache.swift; sourceTree = "<group>"; };
+		C95AB35130607E9200B3865D /* PhoneNumbers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneNumbers.swift; sourceTree = "<group>"; };
 		C975E24D3058EEB1002C84A8 /* DesignTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignTokens.swift; sourceTree = "<group>"; };
 		C975E24F3058EEB5002C84A8 /* SharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedViews.swift; sourceTree = "<group>"; };
 		C975E2513058EEB9002C84A8 /* OnboardingScaffold.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingScaffold.swift; sourceTree = "<group>"; };
@@ -551,6 +553,7 @@
 				C9F4175D2FD3245D004B1F1C /* PhoneContacts.swift */,
 				C9CD50292FD38B0A003DE6A4 /* FirestoreKeys.swift */,
 				C9CD502D2FD393A2003DE6A4 /* Log.swift */,
+				C95AB35130607E9200B3865D /* PhoneNumbers.swift */,
 			);
 			path = Miscellaneous;
 			sourceTree = "<group>";
@@ -927,6 +930,7 @@
 				C9F445702FD3245D004B1F1C /* ReportingManager.swift in Sources */,
 				C9F445752FD3245D004B1F1C /* Friend.swift in Sources */,
 				C975E26C3058EEF4002C84A8 /* WTMApp.swift in Sources */,
+				C95AB35230607E9200B3865D /* PhoneNumbers.swift in Sources */,
 				C9F4459F2FD3245D004B1F1C /* PhoneContact.swift in Sources */,
 				C975E26A3058EEEE002C84A8 /* HomeTabView.swift in Sources */,
 				C9F446DC2FD3245D004B1F1C /* BoredRequestUser.swift in Sources */,
@@ -1172,7 +1176,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = wtm/wtm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_ASSET_PATHS = wtm/Assets.xcassets;
 				EXCLUDED_ARCHS = "";
@@ -1204,7 +1208,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = wtm/wtm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_ASSET_PATHS = wtm/Assets.xcassets;
 				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				GCC_NO_COMMON_BLOCKS = NO;
@@ -1308,7 +1312,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Service Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1333,7 +1337,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Service Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1358,7 +1362,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Content Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1383,7 +1387,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Content Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (

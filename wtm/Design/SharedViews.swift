@@ -137,8 +137,24 @@ struct CachedImage<Content: View>: View {
     }
 
     var body: some View {
-        content(phase)
-            .task(id: url) { await load() }
+        // The load hangs off a layer of its own rather than off `content`,
+        // because a caller is allowed to draw nothing at all for a phase and
+        // the profile banner does exactly that for `.empty`. SwiftUI drops an
+        // empty view out of the tree along with any `task` attached to it, so
+        // the load that would have ended `.empty` never started: a face that
+        // wasn't already in memory — anyone on a second device, or anyone who
+        // has just changed their picture, since a new picture is a new URL —
+        // sat on the placeholder forever.
+        //
+        // Zero-sized so it can't affect what the caller laid out. The stack
+        // takes its size from `content` exactly as the bare content did.
+        ZStack {
+            Color.clear
+                .frame(width: 0, height: 0)
+                .task(id: url) { await load() }
+
+            content(phase)
+        }
     }
 
     private func load() async {
@@ -368,6 +384,7 @@ struct ReportUserButton: View {
         } message: {
             Text(failureMessage ?? "")
         }
+        .plainDialogButtons()
     }
 
     private func block() {
@@ -561,6 +578,25 @@ extension View {
     func plainToolbarSymbol() -> some View {
         tint(.primary)
     }
+
+    /// Draws the buttons of every alert and confirmation dialog attached below
+    /// this point in plain label text instead of brand blue.
+    ///
+    /// Goes at the *end* of a chain of presentation modifiers, outside them
+    /// all: a dialog reads the tint of the environment its modifier was
+    /// attached in, not the tint of the view it decorates, so a `.tint` placed
+    /// inside the chain reaches the content and misses the dialogs. Screens
+    /// whose own content relies on the inherited blue re-apply
+    /// `.tint(.wtmDarkBlue)` above their first `.alert`.
+    ///
+    /// This is also why the appearance proxy in `AppDelegate` can't do the job
+    /// on its own — SwiftUI sets the tint on the alert controller itself, and
+    /// that beats `UIView.appearance(whenContainedInInstancesOf:)`.
+    ///
+    /// Destructive buttons keep their red: that comes from the button's role.
+    func plainDialogButtons() -> some View {
+        tint(Color.wtmDialogAction)
+    }
 }
 
 // MARK: - Selection checkmark
@@ -638,10 +674,13 @@ struct ProfileBannerTreatment: View {
 /// The filled blue bar button a screen's primary action gets.
 ///
 /// The glyph is pinned to white rather than left to the button style to
-/// decide. The tint is `darkBlueOnLight`, which swaps to the light blue in
-/// dark mode, and the style then picks a dark glyph to sit on it — so the
-/// same button that reads as white-on-blue in the light appearance came out
-/// near-black on pale blue in the dark one.
+/// decide. Left alone the style picks a dark glyph to sit on a pale fill, so
+/// the same button that reads as white-on-blue in one appearance came out
+/// near-black on pale blue in the other.
+///
+/// The fill is `lightBlueOnLight`, which is the pale blue in the light
+/// appearance and the deep navy in the dark one — the opposite way round from
+/// the blue the rest of the chrome uses.
 struct ProminentToolbarButton: View {
     let systemImage: String
     /// Spoken by VoiceOver in place of the symbol's name.
@@ -654,7 +693,7 @@ struct ProminentToolbarButton: View {
                 .foregroundStyle(.white)
         }
         .buttonStyle(.glassProminent)
-        .tint(.wtmDarkBlue)
+        .tint(.wtmLightBlue)
         .accessibilityLabel(label)
     }
 }

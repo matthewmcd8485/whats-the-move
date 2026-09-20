@@ -406,11 +406,15 @@ private struct NotificationNudge: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task { await offerIfNeeded() }
+            // Restores the blue for the tabs, so only the alert below picks up
+            // the neutral tint `plainDialogButtons` puts in the environment.
+            .tint(.wtmDarkBlue)
             .alert(reason?.title ?? "", isPresented: $isPresented) {
                 actions
             } message: {
                 Text(reason?.message ?? "")
             }
+            .plainDialogButtons()
     }
 
     @ViewBuilder

@@ -165,7 +165,7 @@ struct MyFriendsView: View {
 
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: onTapRequests) {
-                    Image(systemName: "paperplane")
+                    Image(systemName: "tray")
                 }
                 .plainToolbarSymbol()
                 .accessibilityLabel("friend requests")
@@ -181,6 +181,9 @@ struct MyFriendsView: View {
                 .accessibilityLabel("add friends")
             }
         }
+        // Restores the blue for everything above it, so only the dialogs below
+        // pick up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .confirmationDialog(
             "remove friend",
             isPresented: Binding(
@@ -200,6 +203,7 @@ struct MyFriendsView: View {
         } message: {
             Text("something went wrong. please try again.")
         }
+        .plainDialogButtons()
     }
 
     private func remove(_ friend: User) {

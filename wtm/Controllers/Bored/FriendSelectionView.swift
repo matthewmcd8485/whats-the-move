@@ -185,6 +185,9 @@ struct FriendSelectionView: View {
                 }
             }
         }
+        // Restores the blue for everything above it, so only the alert below
+        // picks up the neutral tint `plainDialogButtons` puts in the environment.
+        .tint(.wtmDarkBlue)
         .alert("are you sure?", isPresented: $showSendAllConfirm) {
             Button("nevermind, cancel", role: .cancel) {}
             Button("let's do this") {
@@ -199,6 +202,7 @@ struct FriendSelectionView: View {
         } message: {
             Text("don't be annoying if you don't have to.\n\ndoing this will disable your sending privileges for two hours.")
         }
+        .plainDialogButtons()
     }
 
     private var subtitle: String {
