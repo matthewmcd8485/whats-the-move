@@ -22,11 +22,9 @@
 //
 
 import Foundation
-import UIKit
 import FirebaseAuth
 import FirebaseFirestore
 import FirebaseMessaging
-import FirebaseStorage
 import UserNotifications
 
 // MARK: - Errors
@@ -175,16 +173,8 @@ final class OnboardingModel {
     /// Mirrors the returning-user profile into the values the rest of the app
     /// still reads out of UserDefaults.
     private func cacheProfile(_ user: User) {
-        UserDefaults.standard.set(user.name, forKey: "name")
-        UserDefaults.standard.set(user.status, forKey: "status")
-        UserDefaults.standard.set(user.substatus, forKey: "substatus")
-        UserDefaults.standard.set(user.profileImageURL, forKey: "profileImageURL")
-        UserDefaults.standard.set(user.joinedTime, forKey: "joinedTime")
-        UserDefaults.standard.set(user.explicit, forKey: "explicit")
+        ProfileSyncManager.shared.apply(user)
         UserDefaults.standard.set(true, forKey: "loggedIn")
-        // Deliberately not copying `user.fcmToken` into SecureStorage: it's
-        // whatever install last wrote to this account, which on a reinstall or
-        // a second device isn't this one. `PushManager` resolves the real one.
     }
 
     /// Warms everything the home screen expects to already be present. These
@@ -204,25 +194,20 @@ final class OnboardingModel {
         // them all over again.
         async let cache: Void = LocalCacheManager.shared.refreshFromNetwork(myUID: uid)
 
-        async let image: Void = Self.downloadProfileImage(uid: uid, profileImageURL: profileImageURL)
+        // Awaited, unlike the friends' pictures below: this is the one photo
+        // that's on screen the moment sign-in finishes, and having it
+        // decoded before then is what stops the profile tab fading it up
+        // from blue on the first visit.
+        async let image: Void = ProfileSyncManager.shared.refreshProfileImage(
+            uid: uid,
+            urlString: profileImageURL
+        )
 
         _ = await (blocked, cache, image)
-    }
 
-    private static func downloadProfileImage(uid: String, profileImageURL: String) async {
-        let placeholders = ["No profile picture yet", "No profile image yet", "no url", ""]
-        guard !placeholders.contains(profileImageURL) else { return }
-
-        let reference = Storage.storage().reference(withPath: "profile images/\(uid) - profile image.png")
-        do {
-            let data = try await reference.data(maxSize: 2 * 2048 * 2048)
-            guard let image = UIImage(data: data) else { return }
-            await MainActor.run {
-                ImageStoreManager.shared.store(image: image, forKey: "profileImage")
-            }
-        } catch {
-            Log.storage.error("onboarding — profile image: \(error.localizedDescription, privacy: .public)")
-        }
+        // The same background warm-up launch does, so signing in doesn't
+        // leave the friends screens colder than a relaunch would.
+        AvatarCache.warmFriendAvatars(myUID: uid)
     }
 
     // MARK: - Name step

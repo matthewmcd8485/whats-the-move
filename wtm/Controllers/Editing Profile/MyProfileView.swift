@@ -3,7 +3,13 @@
 //  wtm?
 //
 //  Rebuilt from the `myProfileViewController` storyboard scene: a heading, a
-//  profile card, a status card, and three "customize" tiles.
+//  profile card, a status card and three "customize" tiles.
+//
+//  The heading and both cards are now one banner — your picture full width,
+//  dissolving into the page, with your name, stars and status on it — and the
+//  tiles sit underneath. The friend screen does the same thing with its own
+//  header; the two share the gradients and nothing else, because what they
+//  have to say about a person is different.
 //
 //  The scene positioned all 22 subviews with absolute frames on a 390x844
 //  canvas and rounded the cards by poking `layer.cornerRadius` in
@@ -24,9 +30,25 @@ final class MyProfileModel {
     var status: Status = .available
     var substatus = ""
     var profileImage: UIImage?
+    /// Trips to the tip jar, drawn as stars on the card.
+    var tips = 0
 
     /// Set when saving a new name fails, so the view can show an alert.
     var saveError: String?
+
+    init() {
+        // Read on creation, not on `onAppear`.
+        //
+        // This model is built the first time the profile tab is selected,
+        // and `onAppear` doesn't run until after that first frame is on
+        // screen — so anything filled in there arrives as a *change* to the
+        // view, which is a change the banner animates. That's why switching
+        // to the tab started blue and dissolved into the picture even though
+        // launch had already decoded it. Everything here reads from
+        // UserDefaults and an in-memory cache, so there's nothing to wait
+        // for and no reason for the first frame to be the empty one.
+        reload()
+    }
 
     /// Reads the values the rest of the app keeps in UserDefaults. Called on
     /// every appearance because the edit screens write there and pop back.
@@ -35,21 +57,38 @@ final class MyProfileModel {
         name = defaults.string(forKey: "name") ?? "johnny appleseed"
         joined = defaults.string(forKey: "joinedTime") ?? Date().month
         substatus = defaults.string(forKey: "substatus") ?? "ready to mingle"
+        // Mirrored out of the user document on launch, and bumped locally the
+        // moment a tip goes through, so the star doesn't wait for a sync.
+        tips = ProfileSyncManager.localTipCount
 
         let raw = defaults.string(forKey: "status") ?? Status.available.rawValue
         // Anything unrecognised is treated as do-not-disturb, matching the old
         // `configureStatusUI` which fell through to the red "nosign" state.
         status = Status(rawValue: raw) ?? .doNotDisturb
+
+        // Launch warms the store, so on every visit after the first this has
+        // the picture in hand before the view draws — the banner opens on the
+        // photo instead of on blue and dissolving into it.
+        //
+        // Re-read every time rather than only when there's nothing to show.
+        // This view is the navigation stack's root, so the model outlives a
+        // trip to the picture editor: skipping the read when a picture was
+        // already loaded meant coming back from saving a new one left the
+        // old one on screen. `store` updates this cache as part of saving,
+        // so the new picture is here by the time we pop back.
+        if let stored = ImageStoreManager.shared.cachedImage(forKey: "profileImage") {
+            profileImage = stored
+        }
     }
 
-    /// Loads the cached avatar off the main thread. `Data` crosses isolation
-    /// safely where `UIImage` would not, so the file is read in the background
-    /// and decoded here.
+    /// Loads the cached avatar, off the main thread when it isn't already in
+    /// memory.
+    ///
+    /// Only assigns on a hit: a miss means the store has nothing yet, not
+    /// that the picture on screen is wrong.
     func loadProfileImage() async {
-        guard let url = ImageStoreManager.shared.filePath(forKey: "profileImage") else { return }
-        let data = await Task.detached { try? Data(contentsOf: url) }.value
-        guard let data else { return }
-        profileImage = UIImage(data: data)
+        guard let loaded = await ImageStoreManager.shared.loadImage(forKey: "profileImage") else { return }
+        profileImage = loaded
     }
 
     /// Validates and saves a new display name. Throws a user-facing message.
@@ -104,32 +143,20 @@ struct MyProfileView: View {
     @State private var errorTitle = ""
     @State private var showError = false
 
-    private static let cardCorner: CGFloat = 25
-
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                Text("my profile")
-                    .font(.wtmLargeTitle)
-                    .foregroundStyle(Color.wtmDarkBlue)
-                    .accessibilityAddTraits(.isHeader)
-
-                profileCard
-                statusCard
-
-                Text("-- customize your profile --")
-                    .font(.wtmThin(15, relativeTo: .subheadline))
-                    .foregroundStyle(Color.wtmSecondaryLabel)
-                    .frame(maxWidth: .infinity)
-
-                customizeTiles
+            VStack(spacing: 0) {
+                header
+                customizeSection
             }
-            .padding(.horizontal, WTMLayout.sideMargin)
-            .padding(.top, 8)
-            .padding(.bottom, 24)
         }
         .background(Color.wtmBackground)
         .scrollBounceBehavior(.basedOnSize)
+        // On the scroll view rather than inside it: a scroll view insets its
+        // content below the bar, and nothing the content does to its own safe
+        // area gets it back out again.
+        .ignoresSafeArea(edges: .top)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: onOpenSettings) {
@@ -157,95 +184,105 @@ struct MyProfileView: View {
         }
     }
 
-    // MARK: Cards
+    // MARK: Header
 
-    private var profileCard: some View {
-        HStack(spacing: 16) {
-            avatar
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.name.lowercased())
-                    .font(.wtmBold(22, relativeTo: .title3))
-                    // Names cap at 16 characters, which just fits on one line;
-                    // shrink slightly before wrapping so the card stays tidy.
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.85)
-                Text("joined \(model.joined.lowercased())")
-                    .font(.wtmThin(15, relativeTo: .subheadline))
-            }
-            .foregroundStyle(.white)
-            Spacer(minLength: 0)
-        }
-        .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.wtmDarkBlue)
-        .clipShape(RoundedRectangle(cornerRadius: Self.cardCorner))
+    /// Your own picture, run full width and dissolved into the page, with
+    /// your name, stars and status on it.
+    ///
+    /// Its own view rather than the friend screen's: the two show different
+    /// facts and this one's status is tappable. Only the gradients are
+    /// shared, through `artworkBanner()`.
+    private var header: some View {
+        banner
+            .overlay(alignment: .bottomLeading) { caption }
     }
 
-    private var avatar: some View {
-        Group {
+    /// Three layers: the blue floor, your picture once it's off the disk,
+    /// and the treatment over both.
+    ///
+    /// Only the middle one ever changes. The gradients are drawn whether or
+    /// not there's a photo, so a picture arriving a moment after the screen
+    /// does cross-dissolves behind a treatment that doesn't move.
+    private var banner: some View {
+        ZStack {
+            Color.wtmDarkBlue
+
             if let image = model.profileImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "person.crop.circle")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(Color.wtmLightBlue)
+                // The size comes from the clear layer, not from the picture.
+                // A `scaledToFill` image reports the size it grew to, and a
+                // frame around it takes the larger of that and what was
+                // proposed — so a square photo filling a 450pt-tall frame
+                // made the header 450pt *wide*, and the caption anchored to
+                // that, starting off the left of the screen.
+                Color.clear
+                    .overlay {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+                    .transition(.opacity)
             }
+
+            ProfileBannerTreatment()
         }
-        .frame(width: 100, height: 100)
-        .clipShape(RoundedRectangle(cornerRadius: 15))
-        // The storyboard put a tap recogniser straight on the image view.
-        .onTapGesture(perform: onEditPicture)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel("edit profile picture")
+        .frame(height: Self.headerHeight)
+        .clipped()
+        .animation(.easeInOut(duration: 0.45), value: model.profileImage != nil)
     }
 
-    private var statusCard: some View {
-        Button(action: onEditStatus) {
-            HStack(spacing: 16) {
-                Image(systemName: model.status.iconName)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 100, height: 100)
-                    .foregroundStyle(Color.wtmLightBlue)
+    /// Taller than the caption needs so the picture reaches down the page.
+    /// It starts at the very top of the display, so the first ~60pt of this
+    /// sits behind the status bar and the settings button.
+    private static let headerHeight: CGFloat = 450
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("current status:")
-                        .font(.wtmBold(20, relativeTo: .title3))
-                        .foregroundStyle(Color.wtmLightBlue)
-                    Text(model.status.rawValue)
-                        .font(.wtmBold(27, relativeTo: .title2))
-                        .foregroundStyle(statusColor)
-                    Text("\"\(model.substatus.lowercased())\"")
-                        .font(.wtmThin(15, relativeTo: .subheadline))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+    private var caption: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            // Your name is the heading now — a 48pt "my profile" above a
+            // picture of you was saying what the tab bar already says.
+            Text(model.name.lowercased())
+                .font(.wtmBold(34, relativeTo: .largeTitle))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+
+            TipStarsView(count: model.tips, size: 17)
+
+            Text("joined \(model.joined.lowercased())")
+                .font(.wtmThin(15, relativeTo: .subheadline))
+                .foregroundStyle(.white.opacity(0.85))
+
+            Button(action: onEditStatus) {
+                StatusPill(status: model.status, substatus: model.substatus)
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.wtmDarkBlue)
-            .clipShape(RoundedRectangle(cornerRadius: Self.cardCorner))
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel("current status \(model.status.rawValue), \(model.substatus). edit status")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("current status \(model.status.rawValue), \(model.substatus). edit status")
-    }
-
-    /// Matches the original, which tinted this label with the system colours
-    /// rather than the app palette.
-    private var statusColor: Color {
-        switch model.status {
-        case .available: .green
-        case .busy: .yellow
-        case .doNotDisturb: .red
-        }
+        .padding(.horizontal, WTMLayout.sideMargin)
+        // Sits above the fade, so the text stays on the dark part of the
+        // scrim and reads in both appearances.
+        .padding(.bottom, 170)
     }
 
     // MARK: Tiles
+
+    private var customizeSection: some View {
+        VStack(spacing: 16) {
+            Text("-- customize your profile --")
+                .font(.wtmThin(15, relativeTo: .subheadline))
+                .foregroundStyle(Color.wtmSecondaryLabel)
+                .frame(maxWidth: .infinity)
+
+            customizeTiles
+        }
+        .padding(.horizontal, WTMLayout.sideMargin)
+        // Clear of the fade rather than butted against it: the picture
+        // dissolves into the page, so starting the next thing right at the
+        // header's edge makes it look like it's still part of the gradient.
+        .padding(.top, 32)
+        .padding(.bottom, 24)
+    }
 
     private var customizeTiles: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -267,9 +304,9 @@ struct MyProfileView: View {
                     // with depth in it rather than a flat stamp — the same
                     // treatment the response glyphs get.
                     .symbolRenderingMode(.hierarchical)
-                    // These sit on the plain background rather than on a dark
-                    // blue card, so they keep the bright blue in dark mode
-                    // instead of following the palette's light/dark swap.
+                    // These sit on the plain background rather than on a
+                    // card, so they keep the bright blue in dark mode instead
+                    // of following the palette's light/dark swap.
                     .foregroundStyle(Color.wtmBrightBlue)
                     .frame(height: 50)
                 Text(title)

@@ -16,6 +16,21 @@ enum GroupsRoute: Hashable {
     case friendDetail(uid: String, name: String)
     /// Someone in a shared group who isn't a friend yet.
     case verify(phoneNumber: String)
+
+    // The bored flow, run here rather than in the home tab, so starting a
+    // request from a group doesn't cost you your place in this one.
+    case boredActivity(BoredPreselection)
+    case boredRecipients(mood: NotificationTitle, preselection: BoredPreselection)
+    case boredSending(SendRequest)
+
+    /// Whether this is one of the bored flow's screens, so finishing a send
+    /// knows how far to unwind.
+    var isBoredStep: Bool {
+        switch self {
+        case .boredActivity, .boredRecipients, .boredSending: true
+        default: false
+        }
+    }
 }
 
 // MARK: - Root
@@ -43,12 +58,49 @@ struct GroupsTabView: View {
             GroupDetailView(
                 groupID: groupID,
                 onOpenFriend: { path.append(.friendDetail(uid: $0.uid, name: $0.name)) },
-                onOpenStranger: { path.append(.verify(phoneNumber: $0.phoneNumber)) }
+                onOpenStranger: { path.append(.verify(phoneNumber: $0.phoneNumber)) },
+                onQuickBored: { group in
+                    path.append(.boredActivity(.group(
+                        groupID: group.groupID,
+                        name: group.name,
+                        people: group.people ?? []
+                    )))
+                }
             )
         case .friendDetail(let uid, let name):
-            FriendDetailView(uid: uid, name: name)
+            FriendDetailView(uid: uid, name: name) { user in
+                path.append(.boredActivity(.friend(uid: user.uid, name: user.name)))
+            }
         case .verify(let phoneNumber):
             FriendVerifyView(phoneNumber: phoneNumber, onFinished: { path.removeLast() })
+        case .boredActivity(let preselection):
+            ActivityView(onSelect: { path.append(.boredRecipients(mood: $0, preselection: preselection)) })
+        case .boredRecipients(let mood, let preselection):
+            FriendSelectionView(mood: mood, preselection: preselection) { groups, friends, options in
+                path.append(.boredSending(SendRequest(
+                    mood: mood,
+                    groups: groups,
+                    individuals: friends,
+                    options: options
+                )))
+            }
+        case .boredSending(let request):
+            SwooshView(
+                mood: request.mood,
+                groups: request.groups,
+                individuals: request.individuals,
+                options: request.options,
+                sendID: request.id,
+                onFinished: popBoredFlow
+            )
+        }
+    }
+
+    /// Takes the bored flow's screens back off the stack, leaving the group or
+    /// profile it was started from on screen.
+    private func popBoredFlow() {
+        while let last = path.last, last.isBoredStep {
+            path.removeLast()
         }
     }
 
@@ -158,6 +210,8 @@ struct GroupDetailView: View {
     let groupID: String
     var onOpenFriend: (User) -> Void = { _ in }
     var onOpenStranger: (User) -> Void = { _ in }
+    /// Starts a bored request aimed at this group.
+    var onQuickBored: ((FriendGroup) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = GroupDetailModel()
@@ -175,6 +229,22 @@ struct GroupDetailView: View {
             content
         }
         .toolbar {
+            // Sending to the group you're looking at is the thing this screen
+            // is for, so it gets a prominent button of its own rather than a
+            // line in the overflow menu.
+            if let onQuickBored, let group = model.group {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ProminentToolbarButton(
+                        systemImage: "plus.bubble",
+                        label: "send a bored request to this group"
+                    ) {
+                        onQuickBored(group)
+                    }
+                }
+
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("add people", systemImage: "person.badge.plus") { showAddPeople = true }
@@ -191,7 +261,7 @@ struct GroupDetailView: View {
                     // here for the icon to match the label.
                     .tint(.red)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
                 .plainToolbarSymbol()
                 .accessibilityLabel("group options")
@@ -372,12 +442,11 @@ struct AddPeopleView: View {
                     } else {
                         // Filled blue once there's something to commit, matching
                         // the send button on the bored flow.
-                        Button(action: save) {
-                            Image(systemName: "checkmark")
-                        }
-                        .buttonStyle(.glassProminent)
-                        .tint(.wtmDarkBlue)
-                        .accessibilityLabel("add \(selected.count) \(selected.count == 1 ? "person" : "people")")
+                        ProminentToolbarButton(
+                            systemImage: "checkmark",
+                            label: "add \(selected.count) \(selected.count == 1 ? "person" : "people")",
+                            action: save
+                        )
                     }
                 }
             }

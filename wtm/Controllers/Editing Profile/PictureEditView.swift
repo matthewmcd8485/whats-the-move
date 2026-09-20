@@ -31,10 +31,12 @@ final class PictureEditModel {
 
     /// Loads whatever is already cached on device.
     func loadExisting() async {
-        guard let url = ImageStoreManager.shared.filePath(forKey: "profileImage") else { return }
-        let data = await Task.detached { try? Data(contentsOf: url) }.value
-        guard let data else { return }
-        image = UIImage(data: data)
+        if let warm = ImageStoreManager.shared.cachedImage(forKey: "profileImage") {
+            image = warm
+            return
+        }
+        guard let loaded = await ImageStoreManager.shared.loadImage(forKey: "profileImage") else { return }
+        image = loaded
     }
 
     func apply(pickerItem: PhotosPickerItem?) async {
@@ -50,7 +52,15 @@ final class PictureEditModel {
 
     func save() async {
         guard let image, let uid = SecureStorage.uid else { return }
-        guard let data = image.pngData() else {
+
+        // Shrunk and re-encoded before it goes anywhere. The picker hands
+        // over a photo around 3000px square; as a PNG that's fifteen-odd
+        // megabytes, which every friend then had to download in full to
+        // draw at 120pt. At display size as a JPEG it's under a hundred
+        // kilobytes, and that single change is most of why profiles open
+        // without a placeholder now.
+        let sized = image.avatarSized()
+        guard let data = sized.jpegData(compressionQuality: 0.85) else {
             state = .failed("we couldn't prepare that photo for upload.")
             return
         }
@@ -63,7 +73,17 @@ final class PictureEditModel {
             )
             UserDefaults.standard.set(url, forKey: "profileImageURL")
             DatabaseManager.shared.updateUserProfileImageURL(uid: uid, url: url)
-            ImageStoreManager.shared.store(image: image, forKey: "profileImage")
+            ImageStoreManager.shared.store(image: sized, forKey: "profileImage")
+            // File it under the URL it was just uploaded to as well, so
+            // anything that draws your own avatar from the server — the copy
+            // a friend request carries, say — doesn't fetch back a picture
+            // that never left this device.
+            if let uploaded = URL(string: url) {
+                AvatarCache.shared.store(sized, for: uploaded)
+            }
+            // The copy on disk is this URL's, so the launch refresh has no
+            // reason to pull it back down again.
+            ProfileSyncManager.shared.noteLocalImage(url: url)
             state = .saved
         } catch {
             Log.storage.error("Error uploading profile picture: \(error.localizedDescription, privacy: .public)")
@@ -120,23 +140,48 @@ struct PictureEditView: View {
         }
     }
 
+    private static let avatarSize: CGFloat = 220
+
     private var avatar: some View {
         Group {
             if let image = model.image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    .frame(width: Self.avatarSize, height: Self.avatarSize)
+                    .clipShape(.circle)
             } else {
-                Image(systemName: "person.crop.circle.badge.plus")
-                    .resizable()
-                    .scaledToFit()
-                    .foregroundStyle(Color.wtmDarkBlue)
-                    .padding(30)
+                placeholder
+                    .frame(width: Self.avatarSize, height: Self.avatarSize)
             }
         }
-        .frame(width: 220, height: 220)
-        .clipShape(.circle)
-        .overlay(Circle().stroke(Color.wtmDarkBlue.opacity(0.2), lineWidth: 1))
+    }
+
+    /// The empty state.
+    ///
+    /// This was a single `person.crop.circle.badge.plus`, which sat visibly
+    /// left of centre: the badge is part of that symbol's bounding box, so
+    /// fitting the whole glyph into a square frame shifts the circle over to
+    /// make room for it. There's no alignment guide for "centre the base
+    /// glyph" — the two are one piece of artwork as far as SwiftUI is
+    /// concerned — so the badge is composed on instead, which leaves the
+    /// circle on the frame's centre line.
+    private var placeholder: some View {
+        Image(systemName: "person.crop.circle")
+            .resizable()
+            .scaledToFit()
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: "plus.circle.fill")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 56, height: 56)
+                    // Overhangs the circle the way the badge does in the
+                    // combined symbol, into the padding below.
+                    .offset(x: 6, y: 6)
+            }
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(Color.wtmDarkBlue)
+            .padding(30)
     }
 
     @ViewBuilder

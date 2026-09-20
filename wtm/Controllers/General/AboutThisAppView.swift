@@ -120,6 +120,7 @@ struct AboutThisAppView: View {
                 if case .verified(let transaction) = verification {
                     await transaction.finish()
                     didTip = true
+                    await recordTip()
                 }
             case .userCancelled, .pending:
                 break
@@ -128,6 +129,27 @@ struct AboutThisAppView: View {
             }
         } catch {
             print("Purchase failed: \(error)")
+        }
+    }
+
+    /// Adds a star to the tipper's profile.
+    ///
+    /// Best effort: the money has already changed hands by the time this runs,
+    /// so a write that fails mustn't be reported as a failed tip. The local
+    /// count goes up first so the star is there the moment they go and look,
+    /// then the server's total replaces the guess.
+    @MainActor
+    private func recordTip() async {
+        guard let uid = SecureStorage.uid else { return }
+
+        let defaults = UserDefaults.standard
+        defaults.set(ProfileSyncManager.localTipCount + 1, forKey: ProfileSyncManager.tipCountKey)
+
+        do {
+            let total = try await DatabaseManager.shared.recordTip(uid: uid)
+            defaults.set(total, forKey: ProfileSyncManager.tipCountKey)
+        } catch {
+            Log.database.error("couldn't record the tip: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

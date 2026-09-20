@@ -105,6 +105,24 @@ final class DatabaseManager: @unchecked Sendable {
         ], merge: true)
     }
     
+    /// Counts one trip to the tip jar, and hands back the new total.
+    ///
+    /// An increment rather than a write of `current + 1`: the count also lives
+    /// in UserDefaults, and a second device that tipped since this one last
+    /// synced would otherwise have its tip overwritten.
+    @discardableResult
+    public func recordTip(uid: String) async throws -> Int {
+        let reference = db.collection(FirestoreKeys.Collection.users).document(uid)
+        try await reference.setData([
+            FirestoreKeys.User.tips : FieldValue.increment(Int64(1))
+        ], merge: true)
+
+        // Read it back so the caller can show the real total rather than
+        // guessing at one — the server resolved the increment, not us.
+        let document = try await reference.getDocument()
+        return document.get(FirestoreKeys.User.tips) as? Int ?? 1
+    }
+
     public func updateUserProfileImageURL(uid: String, url: String) {
         db.collection(FirestoreKeys.Collection.users).document(uid).setData([
             FirestoreKeys.User.profileImageURL : url

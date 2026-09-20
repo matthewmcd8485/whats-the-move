@@ -94,8 +94,27 @@ extension Color {
             .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
     )
 
+    /// A control's symbol where it sits on a card: dark blue in the light
+    /// appearance, white in the dark one.
+    ///
+    /// `darkBlueOnLight` swaps to the light blue in dark mode, which on the
+    /// dark card reads as decoration rather than as part of the control it
+    /// belongs to. White holds the weight the dark blue has in light mode.
+    static let wtmCardSymbol = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? .white
+            : (UIColor(named: "darkBlueOnLight") ?? .tintColor)
+    })
+
     static let wtmSecondaryLabel = Color("secondaryLabelColors")
     static let wtmTertiaryLabel = Color("tertiaryLabelColors")
+
+    /// The gold a tip jar star is drawn in.
+    ///
+    /// A literal rather than an asset because the same gold works in both
+    /// appearances: deep enough to hold its own on the white grouped card in
+    /// light mode, bright enough to read on the dark one.
+    static let wtmTipStar = Color(red: 0.92, green: 0.68, blue: 0.13)
 
     static let wtmDarkGreen = Color("darkGreenOnLight")
     static let wtmDarkYellow = Color("darkYellowOnLight")

@@ -3,9 +3,12 @@
 //  wtm?
 //
 //  Pieces that several rebuilt screens need. Most of the storyboard scenes were
-//  variations on the same three things: a big title with optional body copy, a
-//  circular profile image loaded from Firebase Storage, and a coloured status
-//  card. Defining them once keeps the screens short and consistent.
+//  variations on the same few things: a big title with optional body copy, a
+//  circular profile image loaded from Firebase Storage, and a person row.
+//  Defining them once keeps the screens short and consistent.
+//
+//  The profile card the two profile screens share lives next door in
+//  `ProfileHero.swift`.
 //
 
 import SwiftUI
@@ -94,6 +97,92 @@ struct CenteredMessage: View {
     }
 }
 
+// MARK: - Cached image
+
+/// A picture from `AvatarCache`, in the shape of `AsyncImage`.
+///
+/// The difference is the first frame. A face the cache already holds decoded
+/// is handed to `content` as `.success` from `init`, before the view is on
+/// screen, so a second visit shows the photo rather than a placeholder that
+/// gets replaced a moment later. Anything not in memory arrives through the
+/// same phases `AsyncImage` reports, off disk when it's been seen before and
+/// off the network when it hasn't — so call sites read the same either way.
+struct CachedImage<Content: View>: View {
+    private let url: URL?
+    private let transaction: Transaction
+    private let content: (AsyncImagePhase) -> Content
+
+    @State private var phase: AsyncImagePhase
+    /// Which URL `phase` describes, so a row reused for someone else doesn't
+    /// keep showing the last person's face.
+    @State private var loadedURL: URL?
+
+    init(
+        url: URL?,
+        transaction: Transaction = Transaction(),
+        @ViewBuilder content: @escaping (AsyncImagePhase) -> Content
+    ) {
+        self.url = url
+        self.transaction = transaction
+        self.content = content
+
+        // View initialisers run on the main actor; the cache is only
+        // readable from there, and reading it here is what buys the
+        // placeholder-free first frame.
+        let hit = url.flatMap { cached in
+            MainActor.assumeIsolated { AvatarCache.shared.cached(cached) }
+        }
+        _phase = State(initialValue: hit.map { .success(Image(uiImage: $0)) } ?? .empty)
+        _loadedURL = State(initialValue: hit == nil ? nil : url)
+    }
+
+    var body: some View {
+        content(phase)
+            .task(id: url) { await load() }
+    }
+
+    private func load() async {
+        guard let url else {
+            phase = .empty
+            loadedURL = nil
+            return
+        }
+
+        // Not already showing this person — either a fresh view whose seed
+        // missed, or a row that's been handed someone else.
+        if loadedURL != url || phase.image == nil {
+            if let hit = AvatarCache.shared.cached(url) {
+                // Switching between two people the cache holds shouldn't
+                // flash a placeholder in between.
+                phase = .success(Image(uiImage: hit))
+                loadedURL = url
+            } else {
+                phase = .empty
+                loadedURL = url
+
+                let loaded = await AvatarCache.shared.image(for: url)
+
+                // A slow load for someone we've since navigated away from
+                // mustn't overwrite whoever is on screen now.
+                guard loadedURL == url else { return }
+                withTransaction(transaction) {
+                    phase = loaded.map { .success(Image(uiImage: $0)) }
+                        ?? .failure(URLError(.cannotDecodeContentData))
+                }
+            }
+        }
+
+        // Whatever ended up on screen may have come out of a cache, so it
+        // could be a picture they've since replaced. Ask the server, and
+        // swap only if it has something newer — the check is free when the
+        // copy is recent, and a 304 the rest of the time.
+        guard let refreshed = await AvatarCache.shared.revalidate(url),
+              loadedURL == url else { return }
+
+        withTransaction(transaction) { phase = .success(Image(uiImage: refreshed)) }
+    }
+}
+
 // MARK: - Avatar
 
 /// A person's profile image.
@@ -106,8 +195,8 @@ struct CenteredMessage: View {
 ///
 /// Previously every appearance cleared the image, awaited `downloadURL()`, then
 /// loaded — which is why reopening a profile flashed blank, then a spinner,
-/// then the photo. Combined with `AsyncImage`'s HTTP cache on iOS 27, a second
-/// visit now paints immediately.
+/// then the photo. Loading through `CachedImage`, a face that's been seen once
+/// is on screen the instant this is created.
 struct RemoteAvatarView: View {
     let uid: String
     /// The download URL from the user document, when the caller has it.
@@ -125,20 +214,25 @@ struct RemoteAvatarView: View {
     @MainActor
     private static var unavailable: Set<String> = []
 
-    /// Placeholder strings the backend writes when there's no picture.
-    private static let placeholders: Set<String> = [
-        "No profile picture yet", "No profile image yet", "no url", "user deleted", ""
-    ]
+    /// The picture a stored URL string points at, or `nil` when it's one of
+    /// the backend's "no picture" markers.
+    ///
+    /// Kept as an alias because the friend profile draws the photo full-bleed
+    /// rather than in a circle, so it can't go through this view — but it has
+    /// to read the same markers, or it shows a broken image where this shows
+    /// a placeholder.
+    static func pictureURL(from urlString: String?) -> URL? {
+        AvatarCache.pictureURL(from: urlString)
+    }
 
     private var directURL: URL? {
-        guard let urlString, !Self.placeholders.contains(urlString) else { return nil }
-        return URL(string: urlString)
+        Self.pictureURL(from: urlString)
     }
 
     var body: some View {
         Group {
             if let url = directURL ?? resolved {
-                AsyncImage(url: url) { phase in
+                CachedImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
                         image.resizable().scaledToFill()
@@ -174,7 +268,7 @@ struct RemoteAvatarView: View {
         // A caller that supplied one of the backend's "no picture" markers has
         // told us there's nothing to fetch — going to Storage would just 404
         // on every appearance. Only resolve when no string was supplied at all.
-        if let urlString, Self.placeholders.contains(urlString) {
+        if let urlString, AvatarCache.isPlaceholder(urlString) {
             didFailToResolve = true
             return
         }
@@ -200,43 +294,6 @@ struct RemoteAvatarView: View {
         }
         Self.resolvedURLs[uid] = url
         resolved = url
-    }
-}
-
-// MARK: - Status card
-
-/// The coloured availability card shown on the friend detail and add-friend
-/// screens. `Status` already carries the palette names and the "stfu!" display
-/// title, so the card just reads them off the case.
-struct StatusCard: View {
-    let status: Status
-    let substatus: String
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: status.iconName)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 70, height: 70)
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Color(status.iconColorName))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(status.displayTitle)
-                    .font(.wtmBold(34, relativeTo: .title))
-                Text(substatus)
-                    .font(.wtmSubtitle)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(Color("secondaryBlack"))
-
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(status.backgroundColorName))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -285,7 +342,7 @@ struct ReportUserButton: View {
             Button("report user", systemImage: "flag") { showReportConfirm = true }
             Button("block user", systemImage: "hand.raised.slash") { showBlockConfirm = true }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
         }
         .plainToolbarSymbol()
         .accessibilityLabel("user options")
@@ -439,9 +496,7 @@ struct CompactPersonRow: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.tertiary)
         case .checkbox(let isOn):
-            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 21, weight: .regular))
-                .foregroundStyle(isOn ? Color.wtmDarkBlue : Color.wtmSecondaryLabel)
+            SelectionCheckmark(isOn: isOn)
         case .none:
             EmptyView()
         }
@@ -508,6 +563,102 @@ extension View {
     }
 }
 
+// MARK: - Selection checkmark
+
+/// The tick a multi-select row is marked with.
+///
+/// Drawn in palette mode rather than as a plain filled symbol: left to
+/// itself, `checkmark.circle.fill` knocks the tick out of the circle and lets
+/// whatever is behind show through, which on a dark page is a dark tick on a
+/// pale blue disc. Naming both layers puts a white tick on a blue disc in
+/// either appearance.
+struct SelectionCheckmark: View {
+    let isOn: Bool
+    var size: CGFloat = 21
+
+    var body: some View {
+        Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: size, weight: .regular))
+            .symbolRenderingMode(isOn ? .palette : .monochrome)
+            .foregroundStyle(isOn ? .white : Color.wtmSecondaryLabel, Color.wtmDarkBlue)
+    }
+}
+
+// MARK: - Profile banner placeholder
+
+/// What a profile banner shows while the picture loads, and when there isn't
+/// one: the app's blue running from the top of the display and dissolving
+/// into the page.
+///
+/// No glyph. A person symbol blown up to banner size sat directly behind the
+/// name and read as a rendering fault rather than as a placeholder — and
+/// because it was also what showed for the second before a photo arrived,
+/// every profile flashed it on the way in.
+///
+/// Everything laid over a profile banner: an even dim, extra darkening where
+/// the caption sits, and the dissolve into the page.
+///
+/// Drawn at all times, over whatever the banner is showing. The dim and the
+/// fade used to be applied to the photograph and a second set baked into the
+/// placeholder, so the moment a picture arrived the gradient itself changed
+/// shape underfoot. Keeping one copy of it, permanently, means a picture
+/// landing only changes what's behind it.
+struct ProfileBannerTreatment: View {
+    var dim: Double = 0.35
+
+    var body: some View {
+        ZStack {
+            // Heavy, because profile photos range from nearly black to
+            // wide-open midday sky and the floor has to be dark enough for
+            // the brightest of them.
+            Color.black.opacity(dim)
+
+            // Extra darkening in the band the caption occupies. Several
+            // stops rather than two: a straight ramp over this distance
+            // bands visibly.
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.25), location: 0),
+                    .init(color: .black.opacity(0.08), location: 0.25),
+                    .init(color: .black.opacity(0.3), location: 0.45),
+                    .init(color: .black.opacity(0.38), location: 0.62),
+                    .init(color: .black.opacity(0.2), location: 0.8)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            BannerFade.gradient
+        }
+    }
+}
+
+// MARK: - Prominent bar button
+
+/// The filled blue bar button a screen's primary action gets.
+///
+/// The glyph is pinned to white rather than left to the button style to
+/// decide. The tint is `darkBlueOnLight`, which swaps to the light blue in
+/// dark mode, and the style then picks a dark glyph to sit on it — so the
+/// same button that reads as white-on-blue in the light appearance came out
+/// near-black on pale blue in the dark one.
+struct ProminentToolbarButton: View {
+    let systemImage: String
+    /// Spoken by VoiceOver in place of the symbol's name.
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.glassProminent)
+        .tint(.wtmDarkBlue)
+        .accessibilityLabel(label)
+    }
+}
+
 // MARK: - Artwork dimming
 
 extension View {
@@ -522,6 +673,32 @@ extension View {
     func dimmedArtwork(_ opacity: Double = 0.5) -> some View {
         overlay { Color.black.opacity(opacity) }
     }
+
+}
+
+// MARK: - Banner fade
+
+/// The page colour laid over a banner, dissolving it into the page it sits
+/// on.
+///
+/// The ramp is deliberately uneven — barely moving through the top half,
+/// where the caption sits, and doing most of its travelling in the last
+/// third. Easing in slowly and finishing fast reads as a blend; an even ramp
+/// shows a visible seam where it starts.
+enum BannerFade {
+    static let gradient = LinearGradient(
+        stops: [
+            .init(color: Color.wtmBackground.opacity(0), location: 0),
+            .init(color: Color.wtmBackground.opacity(0.05), location: 0.22),
+            .init(color: Color.wtmBackground.opacity(0.14), location: 0.42),
+            .init(color: Color.wtmBackground.opacity(0.3), location: 0.58),
+            .init(color: Color.wtmBackground.opacity(0.58), location: 0.74),
+            .init(color: Color.wtmBackground.opacity(0.86), location: 0.88),
+            .init(color: Color.wtmBackground, location: 1)
+        ],
+        startPoint: .top,
+        endPoint: .bottom
+    )
 }
 
 // MARK: - Status parsing

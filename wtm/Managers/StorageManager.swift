@@ -19,7 +19,21 @@ final class StorageManager: @unchecked Sendable {
     
     // MARK: - Upload Profile Picture
     public func uploadProfilePicture(with data: Data, fileName: String, completion: @escaping UploadPictureCompletion) {
-        storage.child("profile images/\(fileName)").putData(data, metadata: nil, completion: { [weak self] metadata, error in
+        let metadata = StorageMetadata()
+        // Avatars are uploaded as JPEG now, regardless of what the file is
+        // called — the name is reconstructed in a couple of places, so it
+        // still ends `.png`.
+        metadata.contentType = "image/jpeg"
+        // Without this, Cloud Storage answers with `Cache-Control: private,
+        // max-age=0`, which tells every HTTP cache between here and the
+        // device not to keep the picture — so nothing going through
+        // URLSession, including `AsyncImage`'s own cache, could reuse a
+        // friend's photo from one appearance to the next. Replacing a
+        // picture mints a new download URL, so a long max-age has nothing
+        // stale to pin.
+        metadata.cacheControl = "public, max-age=604800"
+
+        storage.child("profile images/\(fileName)").putData(data, metadata: metadata, completion: { [weak self] metadata, error in
             
             guard let strongSelf = self else {
                 return

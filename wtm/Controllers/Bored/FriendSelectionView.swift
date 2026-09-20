@@ -19,6 +19,37 @@ struct BoredSendOptions {
     var duration: BoredRequestDuration = .default
 }
 
+/// A recipient chosen before the picker ever opened.
+///
+/// The bored flow normally starts from the home tab with nobody in mind, but
+/// it can also start from the person or group you're already looking at. In
+/// that case the same two screens run inside the friends or groups tab with
+/// the recipient already ticked, so the send is two taps rather than a trip
+/// across the tab bar and a hunt through a list.
+///
+/// It carries the whole recipient rather than an id because the picker reads
+/// its lists from the local cache, and the send has to work even when the
+/// thing you started from isn't in there yet.
+enum BoredPreselection: Hashable {
+    case friend(uid: String, name: String)
+    case group(groupID: String, name: String, people: [String])
+
+    var tab: RecipientTab {
+        switch self {
+        case .friend: .friends
+        case .group: .groups
+        }
+    }
+
+    /// What to call the recipient in the subtitle.
+    var displayName: String {
+        switch self {
+        case .friend(_, let name): name.lowercased()
+        case .group(_, let name, _): name.lowercased()
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class FriendSelectionViewModel {
@@ -58,10 +89,16 @@ final class FriendSelectionViewModel {
 
 struct FriendSelectionView: View {
     let mood: NotificationTitle
+    /// Set when the flow started from a friend or group screen rather than
+    /// from the home tab.
+    var preselection: BoredPreselection?
     var onSelect: ([SelectableGroup], [Friend], BoredSendOptions) -> Void = { _, _, _ in }
 
     @State private var viewModel = FriendSelectionViewModel()
     @State private var activeTab: RecipientTab = .groups
+    /// Applied once, on first appearance. Re-applying it would tick the
+    /// recipient again every time the list refreshed, undoing a deselect.
+    @State private var didApplyPreselection = false
     @State private var selectedGroupIDs: Set<String> = []
     @State private var selectedFriendUIDs: Set<String> = []
     @State private var showSendAllConfirm = false
@@ -82,7 +119,7 @@ struct FriendSelectionView: View {
                     .foregroundStyle(Color.wtmDarkBlue)
                     .padding(.horizontal, 16)
 
-                Text("who would you like to annoy?")
+                Text(subtitle)
                     .font(.wtmSubtitle)
                     .foregroundStyle(Color.wtmSecondaryLabel)
                     .padding(.horizontal, 16)
@@ -107,6 +144,7 @@ struct FriendSelectionView: View {
 
         }
         .task {
+            applyPreselectionIfNeeded()
             await viewModel.load()
         }
         .toolbar {
@@ -132,12 +170,11 @@ struct FriendSelectionView: View {
                     // Prominent glass reads as a filled blue button, so "ready
                     // to send" is obvious at a glance rather than being carried
                     // by the glyph's colour alone.
-                    Button(action: sendSelection) {
-                        Image(systemName: "paperplane.fill")
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(.wtmDarkBlue)
-                    .accessibilityLabel(sendButtonLabel)
+                    ProminentToolbarButton(
+                        systemImage: "paperplane.fill",
+                        label: sendButtonLabel,
+                        action: sendSelection
+                    )
                 } else {
                     Button(action: sendSelection) {
                         Image(systemName: "paperplane.fill")
@@ -161,6 +198,26 @@ struct FriendSelectionView: View {
             }
         } message: {
             Text("don't be annoying if you don't have to.\n\ndoing this will disable your sending privileges for two hours.")
+        }
+    }
+
+    private var subtitle: String {
+        guard let preselection else { return "who would you like to annoy?" }
+        return "sending to \(preselection.displayName). add anyone else?"
+    }
+
+    /// Ticks the recipient the flow started from and opens the tab it lives
+    /// on, so the picker lands ready to send.
+    private func applyPreselectionIfNeeded() {
+        guard !didApplyPreselection, let preselection else { return }
+        didApplyPreselection = true
+
+        activeTab = preselection.tab
+        switch preselection {
+        case .friend(let uid, _):
+            selectedFriendUIDs.insert(uid)
+        case .group(let groupID, _, _):
+            selectedGroupIDs.insert(groupID)
         }
     }
 
@@ -253,7 +310,7 @@ struct FriendSelectionView: View {
                 Image(systemName: "clock.badge.exclamationmark")
                     .font(.system(size: 20, weight: .regular))
                     .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(Color.wtmDarkBlue)
+                    .foregroundStyle(Color.wtmCardSymbol)
                     .frame(width: 24)
 
                 Text("expires in")
@@ -293,7 +350,7 @@ struct FriendSelectionView: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 20, weight: .regular))
                 .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Color.wtmDarkBlue)
+                .foregroundStyle(Color.wtmCardSymbol)
                 .frame(width: 24)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -344,9 +401,7 @@ struct FriendSelectionView: View {
                     }
                 }
                 Spacer()
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(isSelected ? Color.wtmDarkBlue : Color.wtmSecondaryLabel)
+                SelectionCheckmark(isOn: isSelected, size: 22)
             }
             .contentShape(Rectangle())
         }
@@ -411,8 +466,28 @@ struct FriendSelectionView: View {
     }
 
     private func sendSelection() {
-        let chosenGroups = viewModel.groups.filter { selectedGroupIDs.contains($0.group.groupID) }
-        let chosenFriends = viewModel.friends.filter { selectedFriendUIDs.contains($0.uid) }
+        var chosenGroups = viewModel.groups.filter { selectedGroupIDs.contains($0.group.groupID) }
+        var chosenFriends = viewModel.friends.filter { selectedFriendUIDs.contains($0.uid) }
+
+        // The recipient the flow started from is added back from what that
+        // screen already knew if the cached lists don't have it — a group
+        // created on another device hasn't necessarily reached this device's
+        // cache, and "send to the group I'm looking at" has to work anyway.
+        if case .friend(let uid, let name) = preselection,
+           selectedFriendUIDs.contains(uid),
+           !chosenFriends.contains(where: { $0.uid == uid }) {
+            chosenFriends.append(Friend(name: name, uid: uid))
+        }
+        if case .group(let groupID, let name, let people) = preselection,
+           selectedGroupIDs.contains(groupID),
+           !chosenGroups.contains(where: { $0.group.groupID == groupID }) {
+            chosenGroups.append(SelectableGroup(
+                group: FriendGroup(name: name, groupID: groupID, people: people),
+                friends: [],
+                isSelected: true
+            ))
+        }
+
         guard !chosenGroups.isEmpty || !chosenFriends.isEmpty else { return }
         onSelect(chosenGroups, chosenFriends, options)
     }

@@ -42,7 +42,16 @@ final class SessionModel {
         case signedIn
     }
 
-    var phase: Phase = .launching
+    var phase: Phase = .launching {
+        didSet {
+            guard phase != oldValue else { return }
+            phaseChanges += 1
+        }
+    }
+
+    /// How many handovers have happened. `RootView` stacks the screens by this
+    /// so the one on its way out stays above the one arriving.
+    private(set) var phaseChanges = 0
 
     /// Set once launch work has been running long enough that the connection is
     /// probably the problem, so the launch screen can offer a retry instead of
@@ -105,8 +114,14 @@ final class SessionModel {
         // lists read them from the SwiftData cache instead.
         async let cache: Void = LocalCacheManager.shared.refreshFromNetwork(myUID: uid)
         async let blockedSynced = DatabaseManager.shared.updateBlockedUsersList(uid: uid)
+        // The signed-in user's own profile. Nothing outside onboarding used
+        // to fetch this, so a fresh install of an existing account was stuck
+        // with whatever that one sign-in managed to pull down — and if the
+        // status or the avatar didn't make it then, nothing ever went back
+        // for them.
+        async let profile: Void = ProfileSyncManager.shared.refresh(uid: uid)
 
-        let (_, synced) = await (cache, blockedSynced)
+        let (_, synced, _) = await (cache, blockedSynced, profile)
 
         guard synced else {
             // Without the block lists we can't filter content correctly, so
@@ -116,6 +131,9 @@ final class SessionModel {
         }
 
         await PushManager.refreshRegistration(uid: uid)
+        // Not awaited: none of it is needed to put the app on screen, and
+        // launch is already waiting on three round-trips.
+        AvatarCache.warmFriendAvatars(myUID: uid)
         return .signedIn
     }
 
@@ -133,6 +151,8 @@ final class SessionModel {
         UserDefaults.resetDefaults()
         UserDefaults.standard.set(true, forKey: "launchedBefore")
         LocalCacheManager.shared.wipe()
+        // Faces belong to the account that was signed in, not to the device.
+        AvatarCache.shared.wipe()
         phase = .onboarding
     }
 
@@ -143,19 +163,56 @@ final class SessionModel {
 struct RootView: View {
     @Environment(SessionModel.self) private var session
 
+    /// Long enough to read as a deliberate handover, short enough that it
+    /// doesn't sit between someone and the app they just opened.
+    private static let phaseFade: TimeInterval = 0.35
+
+    /// The screen on its way out dissolves over the one arriving, which is
+    /// already sitting fully drawn underneath it.
+    ///
+    /// Fading both at once — an `.opacity` transition on each branch — isn't
+    /// a crossfade: two half-transparent screens don't add up to an opaque
+    /// one, so the window behind them showed through the middle of every
+    /// handover as a flash of white. Only the outgoing screen animates now,
+    /// which keeps something opaque on screen the whole way across.
+    private static let crossfade: AnyTransition = .asymmetric(
+        insertion: .identity,
+        removal: .opacity
+    )
+
+    /// Each screen is laid down behind the last, so whichever one is leaving
+    /// is the one on top — which is the half of the crossfade that moves.
+    private var depth: Double { -Double(session.phaseChanges) }
+
     var body: some View {
-        switch session.phase {
-        case .launching:
-            LaunchView(
-                showsRetry: session.launchDidTimeOut,
-                onRetry: { Task { await session.start() } }
-            )
-            .task { await session.start() }
-        case .onboarding:
-            OnboardingFlowView(onFinished: { session.phase = .signedIn })
-        case .signedIn:
-            MainTabView()
+        // A ZStack rather than a bare switch so the outgoing and incoming
+        // screens overlap for the length of the fade. A switch on its own
+        // replaces one with the other in place, which no transition can
+        // cross-dissolve.
+        ZStack {
+            switch session.phase {
+            case .launching:
+                LaunchView(
+                    showsRetry: session.launchDidTimeOut,
+                    onRetry: { Task { await session.start() } }
+                )
+                .task { await session.start() }
+                .transition(Self.crossfade)
+                .zIndex(depth)
+            case .onboarding:
+                OnboardingFlowView(onFinished: { session.phase = .signedIn })
+                    .transition(Self.crossfade)
+                    .zIndex(depth)
+            case .signedIn:
+                MainTabView()
+                    .transition(Self.crossfade)
+                    .zIndex(depth)
+            }
         }
+        // Keyed on the phase so this animates the handover and nothing else
+        // inside the three screens. Covers signing out too, which is just
+        // another phase change.
+        .animation(.easeInOut(duration: Self.phaseFade), value: session.phase)
     }
 }
 

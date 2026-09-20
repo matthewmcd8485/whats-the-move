@@ -18,8 +18,10 @@ struct User: Codable {
     let profileImageURL: String
     let joinedTime: String
     let explicit: Bool
+    /// How many times this person has tipped. Drawn as stars on their profile.
+    let tips: Int
     
-    init(name: String, phoneNumber: String, uid: String, fcmToken: String, status: String, substatus: String, profileImageURL: String, joinedTime: String, explicit: Bool = false) {
+    init(name: String, phoneNumber: String, uid: String, fcmToken: String, status: String, substatus: String, profileImageURL: String, joinedTime: String, explicit: Bool = false, tips: Int = 0) {
         self.name = name
         self.phoneNumber = phoneNumber
         self.uid = uid
@@ -29,6 +31,7 @@ struct User: Codable {
         self.profileImageURL = profileImageURL
         self.joinedTime = joinedTime
         self.explicit = explicit
+        self.tips = tips
     }
     
     enum CodingKeys: String, CodingKey {
@@ -41,6 +44,7 @@ struct User: Codable {
         case profileImageURL = "Profile Image URL"
         case joinedTime = "Joined"
         case explicit = "Explicit"
+        case tips = "Tips"
     }
     
     init(from decoder: Decoder) throws {
@@ -54,6 +58,9 @@ struct User: Codable {
         self.profileImageURL = (try? container.decode(String.self, forKey: .profileImageURL)) ?? "no url"
         self.joinedTime = try container.decode(String.self, forKey: .joinedTime)
         self.explicit = (try? container.decode(Bool.self, forKey: .explicit)) ?? false
+        // Absent on every account that predates the tip jar, and on everyone
+        // who simply hasn't tipped.
+        self.tips = (try? container.decode(Int.self, forKey: .tips)) ?? 0
     }
 }
 

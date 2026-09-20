@@ -158,6 +158,15 @@ final class LocalCacheManager {
         return name
     }
 
+    /// Every friend's profile picture, for warming `AvatarCache`.
+    ///
+    /// Only populated once `refreshFriendStatuses` has run — the friends
+    /// refresh itself carries names and nothing else.
+    func cachedAvatarURLs() -> [URL] {
+        let results = (try? context.fetch(FetchDescriptor<CachedFriend>())) ?? []
+        return results.compactMap { AvatarCache.pictureURL(from: $0.profileImageURL) }
+    }
+
     func cachedFriendsCount() -> Int {
         let descriptor = FetchDescriptor<CachedFriend>()
         let results = (try? context.fetch(descriptor)) ?? []

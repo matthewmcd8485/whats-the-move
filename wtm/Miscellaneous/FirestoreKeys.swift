@@ -36,6 +36,13 @@ enum FirestoreKeys {
         static let profileImageURL = "Profile Image URL"
         static let joined = "Joined"
         static let explicit = "Explicit"
+        /// How many times this account has put something in the tip jar.
+        ///
+        /// Written by the app itself after StoreKit verifies the purchase, so
+        /// it's only as trustworthy as the client — which is the right trade
+        /// for a star on a profile. Absent on every account that hasn't
+        /// tipped, so readers default it to zero.
+        static let tips = "Tips"
 
         /// Last 10 digits of `raw`. Mirrors `phoneKey` in `functions/index.js`;
         /// the two have to agree or contact matching silently finds nothing.
