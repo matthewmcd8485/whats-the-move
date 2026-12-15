@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>add me on wtm?</title>
+
+  <!-- Safari's Smart App Banner, for anyone who lands here with the app installed but the link didn't open it. -->
+  <meta name="apple-itunes-app" content="app-id=1574130925">
+
+  <!-- The preview card iMessage and other apps draw for the link. -->
+  <meta property="og:title" content="add me on wtm?">
+  <meta property="og:description" content="tell your friends you're bored. find out who's down.">
+  <meta property="og:type" content="website">
+
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, system-ui, sans-serif;
+      background: #dbeafe;
+      color: #1e3a8a;
+      text-align: center;
+    }
+    a {
+      display: inline-block;
+      margin-top: 16px;
+      padding: 14px 28px;
+      border-radius: 999px;
+      background: #1e3a8a;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>wtm?</h1>
+    <p>someone wants to add you. get the app to say yes.</p>
+    <a href="https://apps.apple.com/app/id1574130925">get wtm?</a>
+  </main>
+  <script>
+    // Only reached when the app isn't installed (iOS opens the app instead of
+    // this page when it is), so iPhones go straight to the App Store.
+    if (/iPhone|iPad|iPod/.test(navigator.userAgent)) {
+      window.location.replace("https://apps.apple.com/app/id1574130925");
+    }
+  </script>
+</body>
+</html>

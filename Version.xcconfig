@@ -1,0 +1,9 @@
+// Version.xcconfig
+// Single source of truth for the app and both notification extensions.
+// Bump these here only. The App Store requires extension versions to match the app.
+
+// User-facing version (CFBundleShortVersionString)
+MARKETING_VERSION = 2.0
+
+// Build number (CFBundleVersion). Bump for every TestFlight / App Store upload.
+CURRENT_PROJECT_VERSION = 14

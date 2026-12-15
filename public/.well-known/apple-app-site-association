@@ -1,0 +1,12 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["5BE9AG9X7E.com.matthew.wtm-"],
+        "components": [
+          { "/": "/u/*", "comment": "A shared profile." }
+        ]
+      }
+    ]
+  }
+}
