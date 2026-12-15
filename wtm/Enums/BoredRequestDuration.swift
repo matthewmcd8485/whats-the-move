@@ -40,11 +40,11 @@ enum BoredRequestDuration: Int, CaseIterable {
     /// "1 hour" would want to be "another hour".
     var extensionLabel: String {
         switch self {
-        case .halfHour: "another 30 minutes"
-        case .fortyFiveMinutes: "another 45 minutes"
-        case .hour: "another hour"
-        case .ninetyMinutes: "another 90 minutes"
-        case .twoHours: "another 2 hours"
+        case .halfHour: "add 30 minutes"
+        case .fortyFiveMinutes: "add 45 minutes"
+        case .hour: "add hour"
+        case .ninetyMinutes: "add 90 minutes"
+        case .twoHours: "add 2 hours"
         }
     }
 

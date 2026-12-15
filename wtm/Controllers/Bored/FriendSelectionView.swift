@@ -88,6 +88,7 @@ final class FriendSelectionViewModel {
 }
 
 struct FriendSelectionView: View {
+    @Environment(\.explicitMode) private var explicit
     let mood: NotificationTitle
     /// Set when the flow started from a friend or group screen rather than
     /// from the home tab.
@@ -185,28 +186,28 @@ struct FriendSelectionView: View {
                 }
             }
         }
-        // Restores the blue for everything above it, so only the alert below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("are you sure?", isPresented: $showSendAllConfirm) {
-            Button("nevermind, cancel", role: .cancel) {}
-            Button("let's do this") {
-                UserDefaults.standard.setValue(Date(), forKey: "sendToAllDate")
-                switch activeTab {
-                case .groups:
-                    onSelect(viewModel.groups, [], options)
-                case .friends:
-                    onSelect([], viewModel.friends, options)
-                }
-            }
-        } message: {
-            Text("don't be annoying if you don't have to.\n\ndoing this will disable your sending privileges for two hours.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "are you sure?",
+            isPresented: $showSendAllConfirm,
+            message: ExplicitMode.flair("don't be annoying if you don't have to.\n\ndoing this will disable your sending privileges for two hours.", "this blasts every single friend you have at once.\n\nthen you're benched for two hours. desperate times, huh?"),
+            actions: [
+                WTMAlertAction("let's do this", style: .primary) {
+                    UserDefaults.standard.setValue(Date(), forKey: "sendToAllDate")
+                    switch activeTab {
+                    case .groups:
+                        onSelect(viewModel.groups, [], options)
+                    case .friends:
+                        onSelect([], viewModel.friends, options)
+                    }
+                },
+                WTMAlertAction("nevermind, cancel")
+            ]
+        )
     }
 
     private var subtitle: String {
-        guard let preselection else { return "who would you like to annoy?" }
+        guard let preselection else { return (explicit ? "pick your victims." : "who would you like to annoy?") }
         return "sending to \(preselection.displayName). add anyone else?"
     }
 
@@ -230,7 +231,7 @@ struct FriendSelectionView: View {
         switch activeTab {
         case .groups:
             if viewModel.groups.isEmpty {
-                emptyState(message: "you don't have any groups yet")
+                emptyState(message: (explicit ? "zero groups. bold of you to be bored." : "you don't have any groups yet"))
             } else {
                 List {
                     ForEach(viewModel.groups, id: \.group.groupID) { selectable in
@@ -250,7 +251,7 @@ struct FriendSelectionView: View {
             }
         case .friends:
             if viewModel.friends.isEmpty {
-                emptyState(message: "you don't have any friends yet")
+                emptyState(message: (explicit ? "zero friends. this explains a lot." : "you don't have any friends yet"))
             } else {
                 List {
                     ForEach(viewModel.friends, id: \.uid) { friend in

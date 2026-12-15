@@ -33,6 +33,9 @@ struct WTMAlertAction: Identifiable {
     let title: String
     let systemImage: String?
     let style: Style
+    /// Colours the text and icon of a `.secondary` button, e.g. a response
+    /// choice in its traffic-light colour. Ignored by the other styles.
+    let color: Color?
     /// Links that hand off to Safari leave the alert up so the person can
     /// still answer it when they come back.
     let dismissesAlert: Bool
@@ -42,12 +45,14 @@ struct WTMAlertAction: Identifiable {
         _ title: String,
         systemImage: String? = nil,
         style: Style = .secondary,
+        color: Color? = nil,
         dismissesAlert: Bool = true,
         handler: @escaping () -> Void = {}
     ) {
         self.title = title
         self.systemImage = systemImage
         self.style = style
+        self.color = color
         self.dismissesAlert = dismissesAlert
         self.handler = handler
     }
@@ -71,6 +76,8 @@ struct WTMAlertTextField {
 struct WTMAlertRequest: Identifiable {
     let id: UUID
     let title: String
+    /// Optional SF Symbol drawn before the title, hierarchical.
+    let systemImage: String?
     let message: String?
     let textField: WTMAlertTextField?
     let actions: [WTMAlertAction]
@@ -88,6 +95,7 @@ extension View {
     /// With no actions given, a single filled "okay" acknowledges it.
     func wtmAlert(
         _ title: String,
+        systemImage: String? = nil,
         isPresented: Binding<Bool>,
         message: String? = nil,
         textField: WTMAlertTextField? = nil,
@@ -95,6 +103,7 @@ extension View {
     ) -> some View {
         modifier(WTMAlertModifier(
             title: title,
+            systemImage: systemImage,
             message: message,
             textField: textField,
             isPresented: isPresented,
@@ -125,6 +134,7 @@ extension View {
 
 private struct WTMAlertModifier: ViewModifier {
     let title: String
+    let systemImage: String?
     let message: String?
     let textField: WTMAlertTextField?
     @Binding var isPresented: Bool
@@ -159,6 +169,7 @@ private struct WTMAlertModifier: ViewModifier {
         WTMAlertCenter.shared.present(WTMAlertRequest(
             id: id,
             title: title,
+            systemImage: systemImage,
             message: message,
             textField: textField,
             actions: actions,
@@ -344,10 +355,22 @@ private struct WTMAlertCard: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(request.title)
-                .font(.wtmBold(22, relativeTo: .headline))
-                .foregroundStyle(.primary)
-                .accessibilityAddTraits(.isHeader)
+            // Centred on the whole title, so a title that wraps keeps its
+            // symbol in the middle rather than pinned to the first line.
+            HStack(alignment: .center, spacing: 8) {
+                if let systemImage = request.systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 20, weight: .regular))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.primary)
+                        .accessibilityHidden(true)
+                }
+                Text(request.title)
+                    .font(.wtmBold(22, relativeTo: .headline))
+                    .foregroundStyle(.primary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
 
             if let message = request.message, !message.isEmpty {
                 Text(message)
@@ -384,8 +407,9 @@ private struct WTMAlertCard: View {
         if request.actions.count == 2 {
             ViewThatFits(in: .horizontal) {
                 // Most important on the right, where iOS puts the confirming
-                // action of a two-button alert.
-                HStack(spacing: 10) {
+                // action of a two-button alert. Only when both labels fit in
+                // their half whole; otherwise the stack below takes over.
+                EqualWidthRow(spacing: 10) {
                     ForEach(request.actions.reversed()) { button(for: $0) }
                 }
                 VStack(spacing: 10) {
@@ -405,7 +429,7 @@ private struct WTMAlertCard: View {
         } label: {
             label(for: action)
                 .font(isFilled(action.style) ? .wtmBold(18, relativeTo: .body) : .wtmRegular(18, relativeTo: .body))
-                .foregroundStyle(foreground(for: action.style))
+                .foregroundStyle(foreground(for: action))
                 .lineLimit(1)
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity, minHeight: 48)
@@ -428,10 +452,10 @@ private struct WTMAlertCard: View {
         style == .primary || style == .destructivePrimary
     }
 
-    private func foreground(for style: WTMAlertAction.Style) -> Color {
-        switch style {
+    private func foreground(for action: WTMAlertAction) -> Color {
+        switch action.style {
         case .primary, .destructivePrimary: .white
-        case .secondary: .primary
+        case .secondary: action.color ?? .primary
         case .destructive: .red
         }
     }
@@ -441,6 +465,41 @@ private struct WTMAlertCard: View {
         case .primary: .wtmDialogProminent
         case .destructivePrimary: .red
         case .secondary, .destructive: Color.primary.opacity(0.08)
+        }
+    }
+}
+
+/// Lays its buttons out side by side at equal widths, and reports a width too
+/// big to fit whenever the widest one wouldn't fit in its share untruncated.
+///
+/// A plain `HStack` doesn't do that: inside `ViewThatFits` it only has to fit
+/// in total, then splits the room evenly, so a long label beside a short one
+/// got cut off ("oops, canc…") instead of the buttons stacking.
+private struct EqualWidthRow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+        let widest = ideals.map(\.width).max() ?? 0
+        let tallest = ideals.map(\.height).max() ?? 0
+        let gaps = spacing * CGFloat(max(subviews.count - 1, 0))
+        let needed = widest * CGFloat(subviews.count) + gaps
+        // Never claims less than it needs, so `ViewThatFits` rejects it when
+        // the offered width is too narrow.
+        return CGSize(width: max(proposal.width ?? needed, needed), height: tallest)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let gaps = spacing * CGFloat(subviews.count - 1)
+        let width = (bounds.width - gaps) / CGFloat(subviews.count)
+        var x = bounds.minX
+        for subview in subviews {
+            subview.place(
+                at: CGPoint(x: x, y: bounds.minY),
+                proposal: ProposedViewSize(width: width, height: bounds.height)
+            )
+            x += width + spacing
         }
     }
 }

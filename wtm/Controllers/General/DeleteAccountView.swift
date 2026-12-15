@@ -7,6 +7,7 @@ import SwiftUI
 import FirebaseAuth
 
 struct DeleteAccountView: View {
+    @Environment(\.explicitMode) private var explicit
     var onDeleted: () -> Void = {}
 
     @Environment(\.dismiss) private var dismiss
@@ -27,7 +28,7 @@ struct DeleteAccountView: View {
                     .font(.custom("SuperBasic-Bold", size: 48))
                     .foregroundStyle(Color("darkBlueOnLight"))
 
-                Text("are you sure you want to do this? this is your last chance to turn back.")
+                Text((explicit ? "are you sure? this is your last chance to turn back.\n\nwe'll tell everyone you died." : "are you sure you want to do this? this is your last chance to turn back."))
                     .font(.custom("SuperBasic-Regular", size: 15))
                     .foregroundStyle(Color("secondaryLabelColors"))
                     .fixedSize(horizontal: false, vertical: true)
@@ -59,27 +60,25 @@ struct DeleteAccountView: View {
         // The navigation bar's back button is hidden while the deletion is in
         // flight so the flow can't be abandoned midway through.
         .navigationBarBackButtonHidden(isWorking)
-        // Restores the blue for everything above it, so only the alerts below
-        // pick up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("check your messages", isPresented: $showReauthAlert) {
-            TextField("ex. 123456", text: $verificationCode)
-                .keyboardType(.numberPad)
-                .textInputAutocapitalization(.never)
-            Button("cancel", role: .cancel) {
-                verificationCode = ""
-                isWorking = false
-            }
-            Button("continue") { continueReauthentication() }
-        } message: {
-            Text("you need to verify your identity before we can delete your account.\n\nenter the verification code we sent to the phone number associated with your account.")
-        }
-        .alert("error", isPresented: $showErrorAlert) {
-            Button("ok", role: .cancel) {}
-        } message: {
-            Text(errorMessage ?? "something went wrong.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "check your messages",
+            isPresented: $showReauthAlert,
+            message: "you need to verify your identity before we can delete your account.\n\nenter the verification code we sent to the phone number associated with your account.",
+            textField: WTMAlertTextField("ex. 123456", text: $verificationCode, keyboardType: .numberPad),
+            actions: [
+                WTMAlertAction("continue", style: .primary) { continueReauthentication() },
+                WTMAlertAction("cancel") {
+                    verificationCode = ""
+                    isWorking = false
+                }
+            ]
+        )
+        .wtmAlert(
+            "error",
+            isPresented: $showErrorAlert,
+            message: errorMessage ?? (explicit ? "something broke. not you, for once." : "something went wrong.")
+        )
     }
 
     private var workingFooter: some View {
@@ -97,7 +96,7 @@ struct DeleteAccountView: View {
     private var buttonsFooter: some View {
         VStack(spacing: 16) {
             Button { dismiss() } label: {
-                Text("oh my bad, cancel")
+                Text((explicit ? "oh shit, my bad, cancel" : "oh my bad, cancel"))
                     .font(.custom("SuperBasic-Bold", size: 20))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -107,7 +106,7 @@ struct DeleteAccountView: View {
             }
 
             Button(action: startDelete) {
-                Text("i hate this dumb app, delete my account this instant")
+                Text((explicit ? "i hate this goddamn app, delete my account this instant" : "i hate this dumb app, delete my account this instant"))
                     .font(.custom("SuperBasic-Bold", size: 20))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
@@ -159,7 +158,7 @@ struct DeleteAccountView: View {
                 print("Error reauthenticating user: \(error)")
                 DispatchQueue.main.async {
                     isWorking = false
-                    errorMessage = "verification failed. please try again."
+                    errorMessage = (explicit ? "that code didn't work. are you even you? try again." : "verification failed. please try again.")
                     showErrorAlert = true
                 }
                 return
@@ -177,6 +176,17 @@ struct DeleteAccountView: View {
         // Each stage keeps its own message so the user is told what actually
         // failed, but the flow is now linear instead of three nested callbacks.
         Task { @MainActor in
+            // Frees the handle for someone else. Best-effort: deletion
+            // shouldn't stall on it, and handle search already skips deleted
+            // accounts, so one left behind only means nobody else can take it.
+            // Asked even when this device thinks there's no handle, since one
+            // may have been picked on another device since the last sync.
+            do {
+                try await DatabaseManager.shared.setHandle(nil)
+            } catch {
+                Log.auth.error("Couldn't release handle during deletion: \(error.localizedDescription, privacy: .public)")
+            }
+
             do {
                 try await DatabaseManager.shared.softDeleteUserProfile(uid: uid)
             } catch {

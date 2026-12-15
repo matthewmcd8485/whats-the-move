@@ -13,6 +13,7 @@ import SwiftUI
 /// it would land on is on screen before anything is written — "another 2 hours"
 /// on its own doesn't say whether that's still tonight.
 struct ExtendRequestView: View {
+    @Environment(\.explicitMode) private var explicit
     /// When the request expires as things stand. The extra time is added to
     /// this rather than to now, so extending tops up what's left instead of
     /// resetting a request that still had ninety minutes on it.
@@ -31,7 +32,7 @@ struct ExtendRequestView: View {
         NavigationStack {
             ScreenScaffold(
                 title: "extend",
-                subtitle: "the extra time gets added on to what's left.",
+                subtitle: (explicit ? "more time for them to come up with an excuse. it gets added on to what's left." : "the extra time gets added on to what's left."),
                 scrolls: false
             ) {
                 preview

@@ -1,6 +1,7 @@
 /**
  * Server-side twin of the app's `ProfanityManager`, so a response push can be
- * toned down for recipients who have explicit mode off.
+ * toned down for recipients who have explicit mode off, and so a handle can be
+ * refused no matter what the client claims to have checked.
  *
  * `blocked-words.txt` is a copy of the app's "Blocked Words List.txt", made by
  * the functions predeploy step in firebase.json — edit the app's list, not
@@ -64,4 +65,52 @@ function containsProfanity(text) {
   return phrases.some((phrase) => padded.includes(` ${phrase} `));
 }
 
-module.exports = { containsProfanity };
+/**
+ * Whether a handle has anything on the blocked list in it, however it's
+ * disguised. Mirrors `ProfanityManager.handleContainsProfanity` in the app:
+ * the pieces between separators and digits, the whole thing with separators
+ * removed, digits read as letters, blocked phrases run together, and a short
+ * list of roots refused anywhere inside it.
+ */
+const HANDLE_ROOTS = [
+  "fuck", "fuk", "fck", "shit", "cunt", "nigg", "faggot", "fagot",
+  "whore", "slut", "porn", "pussy", "penis", "vagina", "bitch", "twat",
+  "jizz", "dildo", "hitler", "retard",
+];
+
+const LEET = { "0": "o", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g" };
+
+/** `text` with look-alike digits read as letters; "1" both as "i" and "l". */
+function leetReadings(text) {
+  if (!/\p{N}/u.test(text)) return [];
+  return ["i", "l"].map((one) =>
+    [...text].map((c) => (c === "1" ? one : LEET[c] || c)).join(""),
+  );
+}
+
+function handleContainsProfanity(handle) {
+  if (typeof handle !== "string" || handle.length === 0) return false;
+  const folded = fold(handle);
+  const pieces = folded.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const letterRuns = folded.split(/[^\p{L}]+/u).filter(Boolean);
+  const collapsed = pieces.join("");
+
+  const candidates = new Set([folded, collapsed, ...pieces, ...letterRuns]);
+  for (const candidate of [...candidates]) {
+    for (const reading of leetReadings(candidate)) candidates.add(reading);
+  }
+  for (const candidate of candidates) {
+    if (words.has(candidate)) return true;
+  }
+
+  const padded = ` ${pieces.join(" ")} `;
+  if (phrases.some((phrase) => padded.includes(` ${phrase} `))) return true;
+
+  const squashed = phrases.map((phrase) => phrase.replace(/ /g, ""));
+  return [collapsed, ...leetReadings(collapsed)].some((reading) =>
+    HANDLE_ROOTS.some((root) => reading.includes(root)) ||
+    squashed.some((phrase) => reading.includes(phrase)),
+  );
+}
+
+module.exports = { containsProfanity, handleContainsProfanity };

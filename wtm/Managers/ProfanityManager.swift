@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import FirebaseFirestore
 
 // Stateless apart from the word list, which is loaded once and never changes,
 // so the shared instance is safe to touch from any isolation domain.
@@ -76,10 +77,79 @@ final class ProfanityManager: Sendable {
         return result
     }
 
-    /// What to show of another person's words: untouched with explicit mode
-    /// on, censored with it off.
+    /// Where the blocked words sit in `text`, without surrounding punctuation,
+    /// for pointing them out rather than hiding them.
+    public func blockedRanges(in text: String) -> [Range<String.Index>] {
+        tokenRanges(in: text)
+            .filter { isBlocked(String(text[$0])) }
+            .map { coreRange(of: $0, in: text) }
+    }
+
+    /// Another person's words where a plain string is needed (VoiceOver row
+    /// labels): untouched with explicit mode on or when clean, otherwise
+    /// described as hidden — the same as `ExplicitGate` shows on screen.
     public func displayText(_ text: String) -> String {
-        ExplicitMode.isOn ? text : censored(text)
+        guard !ExplicitMode.isOn, checkForProfanity(in: text) else { return text }
+        return "explicit content hidden"
+    }
+
+    /// Whether a handle has anything on the blocked list in it, however it's
+    /// disguised. Stricter than `checkForProfanity`, and never relaxed by
+    /// explicit mode: a handle is how strangers find you.
+    ///
+    /// A handle has no spaces, so the word check alone would only catch a
+    /// handle that *is* a blocked word. This also tries the pieces between
+    /// separators and digits ("joe-fuck", "shit69"), the whole thing with
+    /// separators taken out ("f.u.c.k"), the same again with digits read as
+    /// letters ("sh1t"), and blocked phrases run together ("blowjob-king").
+    ///
+    /// Plain substrings are only checked for `handleRoots`. Checking every
+    /// listed word that way would refuse "@data-analyst" and "@grapefruit".
+    ///
+    /// Mirrored by `handleContainsProfanity` in `functions/profanity.js`.
+    public func handleContainsProfanity(_ handle: String) -> Bool {
+        let folded = Self.fold(handle)
+        let pieces = folded
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        let letterRuns = folded
+            .components(separatedBy: CharacterSet.letters.inverted)
+            .filter { !$0.isEmpty }
+        let collapsed = pieces.joined()
+
+        var candidates = Set([folded, collapsed] + pieces + letterRuns)
+        for candidate in candidates {
+            for reading in Self.leetReadings(of: candidate) { candidates.insert(reading) }
+        }
+
+        if candidates.contains(where: words.contains) { return true }
+        if containsBlockedPhrase(pieces.joined(separator: " ")) { return true }
+
+        let squashedPhrases = phrases.map { $0.replacingOccurrences(of: " ", with: "") }
+        let collapsedReadings = [collapsed] + Self.leetReadings(of: collapsed)
+        return collapsedReadings.contains { reading in
+            Self.handleRoots.contains { reading.contains($0) }
+                || squashedPhrases.contains { reading.contains($0) }
+        }
+    }
+
+    /// Roots refused anywhere inside a handle. Chosen because they almost
+    /// never turn up inside an innocent word; "cock" (peacock), "anal"
+    /// (analyst) and "rape" (grape) are left to the whole-word checks.
+    private static let handleRoots = [
+        "fuck", "fuk", "fck", "shit", "cunt", "nigg", "faggot", "fagot",
+        "whore", "slut", "porn", "pussy", "penis", "vagina", "bitch", "twat",
+        "jizz", "dildo", "hitler", "retard"
+    ]
+
+    /// `text` with look-alike digits read as letters. "1" is read both ways,
+    /// as "i" and as "l".
+    private static func leetReadings(of text: String) -> [String] {
+        guard text.contains(where: \.isNumber) else { return [] }
+        let shared: [Character: Character] = ["0": "o", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g"]
+        return ["i", "l"].map { one in
+            String(text.map { $0 == "1" ? one : (shared[$0] ?? $0) })
+        }
     }
 
     // MARK: - Matching
@@ -174,6 +244,24 @@ enum ExplicitMode {
 
     static var isOn: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
 
+    /// Picks the saltier wording when explicit mode is on. For copy built
+    /// outside a view body (errors, async failures), read at the moment it's
+    /// shown. Views should use `\.explicitMode` instead so they redraw when
+    /// the setting flips.
+    static func flair(_ clean: String, _ explicit: String) -> String {
+        isOn ? explicit : clean
+    }
+
+    /// Why a profile or group name was refused. Names are always checked,
+    /// explicit mode or not, so with it on this says that's not an oversight.
+    static func nameRejection(isGroup: Bool) -> String {
+        if isOn {
+            return "explicit mode covers what you say, not what things are called.\n\n"
+                + (isGroup ? "give your group a cleaner name." : "pick a cleaner name for yourself.")
+        }
+        return "there are some less-than-ideal words used in your \(isGroup ? "group " : "")name. please make sure it is appropriate."
+    }
+
     /// Saves the preference locally and to your profile. The local copy is put
     /// back if the write fails, so the two never disagree.
     static func set(_ enabled: Bool) async throws {
@@ -188,24 +276,60 @@ enum ExplicitMode {
         }
     }
 
-    /// Things you've said that someone with explicit mode off shouldn't see.
-    struct Leftovers {
-        /// Your status message, if it has blocked words in it.
-        var substatus: String?
-        /// Your answers on still-open requests that have blocked words in them,
-        /// keyed by request id.
-        var responses: [String: String] = [:]
+    /// One thing you've said that someone with explicit mode off shouldn't see.
+    struct Leftover: Identifiable, Hashable {
+        enum Kind: Hashable {
+            /// Your status message, on the traffic light it sits under.
+            case status(Status)
+            /// Your answer on a still-open request. `context` describes the
+            /// request ("matt is hungry") so you can tell which one it was.
+            case response(requestID: String, category: BoredResponseCategory?, context: String)
+        }
 
-        var isEmpty: Bool { substatus == nil && responses.isEmpty }
+        let kind: Kind
+        /// What you wrote, blocked words and all.
+        let said: String
+
+        var id: String {
+            switch kind {
+            case .status: "status"
+            case .response(let requestID, _, _): "response-\(requestID)"
+            }
+        }
+
+        /// Canned clean replacements to offer, matching what the normal
+        /// editors would have let you pick.
+        var suggestions: [String] {
+            switch kind {
+            case .status(let status): status.substatuses
+            case .response(_, let category, _): category?.presetMessages.filter { $0 != "joe" } ?? []
+            }
+        }
+    }
+
+    /// Everything explicit you've said, status first.
+    struct Leftovers {
+        var items: [Leftover] = []
+
+        var isEmpty: Bool { items.isEmpty }
+
+        private var hasStatus: Bool {
+            items.contains { if case .status = $0.kind { true } else { false } }
+        }
+
+        private var responseCount: Int { items.count - (hasStatus ? 1 : 0) }
+
+        /// Whether `summary` names more than one thing, for its verb.
+        var isPlural: Bool { items.count > 1 }
 
         /// "your status and 2 responses", for the confirmation prompt.
         var summary: String {
             var parts: [String] = []
-            if substatus != nil { parts.append("your status") }
-            switch responses.count {
+            if hasStatus { parts.append("your status") }
+            switch responseCount {
             case 0: break
             case 1: parts.append("1 response")
-            default: parts.append("\(responses.count) responses")
+            default: parts.append("\(responseCount) responses")
             }
             return parts.joined(separator: " and ")
         }
@@ -219,7 +343,7 @@ enum ExplicitMode {
 
         let substatus = UserDefaults.standard.string(forKey: "substatus") ?? ""
         if profanity.checkForProfanity(in: substatus) {
-            leftovers.substatus = substatus
+            leftovers.items.append(Leftover(kind: .status(currentStatus), said: substatus))
         }
 
         guard let uid = SecureStorage.uid else { return leftovers }
@@ -227,49 +351,69 @@ enum ExplicitMode {
             forUID: uid,
             expiringAfter: Timestamp(date: .now)
         )
-        try await withThrowingTaskGroup(of: (String, String?).self) { group in
+        var responses: [(posted: Date, item: Leftover)] = []
+        try await withThrowingTaskGroup(of: (BoredRequest, [String: Any]).self) { group in
             for request in requests {
                 group.addTask {
-                    let data = try await DatabaseManager.shared.downloadBoredRequestResponses(requestID: request.requestID)
-                    let said = data[FirestoreKeys.BoredRequest.substatusField(forUID: uid)] as? String
-                    return (request.requestID, said)
+                    (request, try await DatabaseManager.shared.downloadBoredRequestResponses(requestID: request.requestID))
                 }
             }
-            for try await (requestID, said) in group {
-                if let said, profanity.checkForProfanity(in: said) {
-                    leftovers.responses[requestID] = said
-                }
+            for try await (request, data) in group {
+                guard let said = data[FirestoreKeys.BoredRequest.substatusField(forUID: uid)] as? String,
+                      profanity.checkForProfanity(in: said) else { continue }
+                let availability = data[FirestoreKeys.BoredRequest.availabilityField(forUID: uid)] as? String
+                let context = request.isMine
+                    ? "your own request"
+                    : "\(request.initiatedBy.lowercased()) \(request.activity.lowercased())"
+                let kind = Leftover.Kind.response(
+                    requestID: request.requestID,
+                    category: availability.flatMap(BoredResponseCategory.init(rawValue:)),
+                    context: context
+                )
+                responses.append((request.postedTime, Leftover(kind: kind, said: said)))
             }
         }
+        // Newest first, the order the requests tab lists them in.
+        leftovers.items += responses.sorted { $0.posted > $1.posted }.map(\.item)
         return leftovers
     }
 
-    /// Replaces the blocked words in everything `findLeftovers` turned up
-    /// with asterisks.
+    /// Replaces one leftover with `text`: a clean rewrite, or the starred-out
+    /// original.
+    ///
+    /// Response edits are written quietly, so the group isn't pushed a fresh
+    /// "they said …" for a request they may have forgotten about.
+    static func replace(_ leftover: Leftover, with text: String) async throws {
+        switch leftover.kind {
+        case .status(let status):
+            try await StatusEditing.save(status, substatus: text)
+        case .response(let requestID, _, _):
+            guard let uid = SecureStorage.uid else { return }
+            try await DatabaseManager.shared.quietlyUpdateBoredRequestResponse(
+                requestID: requestID,
+                uid: uid,
+                substatus: text
+            )
+        }
+    }
+
+    /// Stars out the blocked words in everything `findLeftovers` turned up.
     ///
     /// Censored rather than swapped for a canned message, so nothing ends up
-    /// saying something you didn't. Response edits are written quietly, so the
-    /// group isn't pushed a fresh "they said …" for each one.
+    /// saying something you didn't.
     static func cleanUp(_ leftovers: Leftovers) async throws {
         let profanity = ProfanityManager.shared
-
-        if let substatus = leftovers.substatus {
-            let status = Status(rawValue: UserDefaults.standard.string(forKey: "status") ?? "") ?? .custom
-            try await StatusEditing.save(status, substatus: profanity.censored(substatus))
-        }
-
-        guard let uid = SecureStorage.uid else { return }
         try await withThrowingTaskGroup(of: Void.self) { group in
-            for (requestID, said) in leftovers.responses {
-                group.addTask {
-                    try await DatabaseManager.shared.censorBoredRequestResponse(
-                        requestID: requestID,
-                        uid: uid,
-                        substatus: profanity.censored(said)
-                    )
-                }
+            for item in leftovers.items {
+                group.addTask { try await replace(item, with: profanity.censored(item.said)) }
             }
             try await group.waitForAll()
         }
+    }
+
+    /// Your status as last saved on this device. Anything unrecognised reads
+    /// as do-not-disturb, as on your profile screen.
+    private static var currentStatus: Status {
+        Status(rawValue: UserDefaults.standard.string(forKey: "status") ?? Status.available.rawValue) ?? .doNotDisturb
     }
 }

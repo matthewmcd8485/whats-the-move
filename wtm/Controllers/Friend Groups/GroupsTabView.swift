@@ -37,6 +37,7 @@ enum GroupsRoute: Hashable {
 
 struct GroupsTabView: View {
     @State private var path: [GroupsRoute] = []
+    @Environment(DeepLinkRouter.self) private var deepLinks
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -49,6 +50,25 @@ struct GroupsTabView: View {
             }
         }
         .tint(.wtmDarkBlue)
+        .task(id: deepLinks.groupID) { openNotifiedGroup() }
+    }
+
+    /// Opens the group a "you were added" push pointed at.
+    private func openNotifiedGroup() {
+        guard let groupID = deepLinks.groupID else { return }
+
+        // Replaces the stack so the group sits right on top of the list.
+        path = [.detail(groupID: groupID)]
+
+        // Cleared so coming back to this tab doesn't push it again.
+        deepLinks.clearGroup()
+
+        // The group is new to this device, so the cached list behind it won't
+        // have it until it's refreshed. Its own task, because clearing the link
+        // above cancels the `.task(id:)` this runs in.
+        if let uid = SecureStorage.uid {
+            Task { await LocalCacheManager.shared.refreshFromNetwork(myUID: uid) }
+        }
     }
 
     @ViewBuilder
@@ -160,7 +180,7 @@ final class GroupDetailModel {
                 isDirect: group.isDirectGroup
             )
         } catch {
-            errorMessage = "something went wrong when we tried to save your new group name. please try again."
+            errorMessage = ExplicitMode.flair("something went wrong when we tried to save your new group name. please try again.", "the group name didn't save. maybe the group voted it down. try again.")
         }
     }
 
@@ -179,7 +199,7 @@ final class GroupDetailModel {
             )
         } catch {
             Log.database.error("error removing person from group: \(error.localizedDescription, privacy: .public)")
-            errorMessage = "we couldn't remove them from this group. please try again."
+            errorMessage = ExplicitMode.flair("we couldn't remove them from this group. please try again.", "they're not going anywhere. like a barnacle, or herpes. try again.")
         }
     }
 
@@ -194,7 +214,7 @@ final class GroupDetailModel {
             return true
         } catch {
             Log.database.error("error leaving group: \(error.localizedDescription, privacy: .public)")
-            errorMessage = "we couldn't remove you from this group. please try again."
+            errorMessage = ExplicitMode.flair("we couldn't remove you from this group. please try again.", "you couldn't leave. they're not done with you yet. try again.")
             return false
         }
     }
@@ -228,60 +248,63 @@ struct GroupDetailView: View {
     // together in one chain they're more than the type-checker will take.
     var body: some View {
         screenWithGroupActions
-            .alert("ok, potty mouth", isPresented: $showProfanity) {
-                Button("okay", role: .cancel) {}
-            } message: {
-                Text("there are some less-than-ideal words used in your group name. please make sure it is appropriate.")
-            }
-            .alert(notice?.title ?? "", isPresented: $showNotice) {
-                Button("okay", role: .cancel) {}
-            } message: {
-                Text(notice?.message ?? "")
-            }
-            .alert("group members not found", isPresented: Bindable(model).failed) {
-                Button("rude, but okay") { dismiss() }
-            } message: {
-                Text("we appear to be stuck inside a white void where your group members don't exist.\n\nor maybe you just don't have any friends?")
-            }
-            .plainDialogButtons()
+            .wtmAlert(
+                "ok, potty mouth",
+                isPresented: $showProfanity,
+                message: ExplicitMode.nameRejection(isGroup: true)
+            )
+            .wtmAlert(notice?.title ?? "", isPresented: $showNotice, message: notice?.message)
+            .wtmAlert(
+                "group members not found",
+                isPresented: Bindable(model).failed,
+                message: ExplicitMode.flair("we appear to be stuck inside a white void where your group members don't exist.\n\nor maybe you just don't have any friends?", "we appear to be stuck inside a white void where your group members don't exist.\n\nor this group is just you talking to yourself again."),
+                actions: [WTMAlertAction(ExplicitMode.flair("rude, but okay", "ouch. fair, though."), style: .primary) { dismiss() }]
+            )
     }
 
     private var screenWithGroupActions: some View {
         screen
-            // Restores the blue for the screen above it, so only the dialogs
-            // below pick up the neutral tint `plainDialogButtons` puts in the
-            // environment.
             .tint(.wtmDarkBlue)
-            .confirmationDialog("remove from group", item: $memberPendingRemoval, titleVisibility: .visible) { member in
-                Button("remove \(member.uid == SecureStorage.uid ? "you" : member.name.lowercased())", role: .destructive) {
-                    Task { await model.remove(member) }
-                }
-                Button("cancel", role: .cancel) {}
-            } message: { member in
-                Text("\(member.uid == SecureStorage.uid ? "you" : member.name.lowercased()) will no longer get bored requests sent to this group.")
+            .wtmAlert("remove from group", item: $memberPendingRemoval) { member in
+                "\(member.uid == SecureStorage.uid ? "you" : member.name.lowercased()) will no longer get bored requests sent to this group."
+            } actions: { member in
+                [
+                    WTMAlertAction(
+                        "remove \(member.uid == SecureStorage.uid ? "you" : member.name.lowercased())",
+                        style: .destructivePrimary
+                    ) {
+                        Task { await model.remove(member) }
+                    },
+                    WTMAlertAction("cancel")
+                ]
             }
             // `errorMessage` was being set by `rename` and never shown anywhere.
-            .alert("something went wrong", item: Bindable(model).errorMessage) { _ in
-                Button("okay", role: .cancel) {}
-            } message: { message in
-                Text(message)
+            .wtmAlert("something went wrong", item: Bindable(model).errorMessage) { message in
+                message
+            } actions: { _ in
+                [WTMAlertAction("okay", style: .primary)]
             }
-            .alert("change group name", isPresented: $isRenaming) {
-                TextField("ex. the dream team", text: $draftName)
-                    .textInputAutocapitalization(.never)
-                Button("cancel", role: .cancel) {}
-                Button("save") { rename() }
-            } message: {
-                Text("enter a new name for the group.")
-            }
-            .confirmationDialog("leave group", isPresented: $showLeaveConfirm, titleVisibility: .visible) {
-                Button("leave", role: .destructive) {
-                    Task { if await model.leave() { dismiss() } }
-                }
-                Button("cancel", role: .cancel) {}
-            } message: {
-                Text("are you sure you want to leave this group?")
-            }
+            .wtmAlert(
+                "change group name",
+                isPresented: $isRenaming,
+                message: "enter a new name for the group.",
+                textField: WTMAlertTextField("ex. the dream team", text: $draftName),
+                actions: [
+                    WTMAlertAction("save", style: .primary) { rename() },
+                    WTMAlertAction("cancel")
+                ]
+            )
+            .wtmAlert(
+                "leave group",
+                isPresented: $showLeaveConfirm,
+                message: "are you sure you want to leave this group?",
+                actions: [
+                    WTMAlertAction("leave", style: .destructivePrimary) {
+                        Task { if await model.leave() { dismiss() } }
+                    },
+                    WTMAlertAction("cancel")
+                ]
+            )
     }
 
     private var screen: some View {
@@ -389,14 +412,14 @@ struct GroupDetailView: View {
 
     private func open(_ member: User) {
         guard member.name != "user deleted" else {
-            return notify("user deleted", "sorry, we don't specialize in communicating with ghosts.")
+            return notify("user deleted", ExplicitMode.flair("sorry, we don't specialize in communicating with ghosts.", "they deleted their account.\n\nmaybe it was something you said."))
         }
         guard member.uid != SecureStorage.uid else {
-            return notify("chill out, dude", "you can't stalk yourself, weirdo.")
+            return notify("chill out, dude", ExplicitMode.flair("you can't stalk yourself, weirdo.", "you can't stalk yourself, weirdo.\n\nthat's what the front camera is for."))
         }
         if ReportingManager.shared.userIsBlocked(theirUID: member.uid)
             || ReportingManager.shared.userBlockedYou(theirUID: member.uid) {
-            return notify("user blocked", "either you blocked this person, or they blocked you.\n\nquit it with these toxic friends!")
+            return notify("user blocked", ExplicitMode.flair("either you blocked this person, or they blocked you.\n\nquit it with these toxic friends!", "either you blocked this person, or they blocked you.\n\nwe don't ask questions. we just assume it was you."))
         }
 
         if LocalCacheManager.shared.isCachedFriend(uid: member.uid) {
@@ -420,6 +443,7 @@ struct GroupDetailView: View {
 /// round trips through the navigation stack — and picking someone already in
 /// the group got you told off instead of simply not being offered.
 struct AddPeopleView: View {
+    @Environment(\.explicitMode) private var explicit
     let groupID: String
     /// Already in the group, so they're listed as present rather than pickable.
     var existingUIDs: Set<String> = []
@@ -466,23 +490,19 @@ struct AddPeopleView: View {
                 }
             }
             .task { await load() }
-            // Restores the blue for everything above it, so only the alert
-            // below picks up the neutral tint `plainDialogButtons` puts in
-            // the environment.
             .tint(.wtmDarkBlue)
-            .alert("error adding people", item: $errorMessage) { _ in
-                Button("okay", role: .cancel) {}
-            } message: { message in
-                Text(message)
+            .wtmAlert("error adding people", item: $errorMessage) { message in
+                message
+            } actions: { _ in
+                [WTMAlertAction("okay", style: .primary)]
             }
-            .plainDialogButtons()
         }
         .tint(.wtmDarkBlue)
     }
 
     private var subtitle: String {
         selected.isEmpty
-            ? "pick the friends you'd like to add to this group."
+            ? (explicit ? "pick the friends you'd like to drag into this mess." : "pick the friends you'd like to add to this group.")
             : "\(selected.count) selected."
     }
 
@@ -492,7 +512,7 @@ struct AddPeopleView: View {
             CenteredMessage(text: "loading...", color: .wtmDarkBlue)
         } else if friends.isEmpty {
             CenteredMessage(
-                text: "you don't have any friends to add.\n\nmaybe go make some first?",
+                text: (explicit ? "you don't have any friends to add.\n\nit's going to be a very intimate group." : "you don't have any friends to add.\n\nmaybe go make some first?"),
                 font: .wtmRegular(15, relativeTo: .subheadline)
             )
         } else {
@@ -557,7 +577,7 @@ struct AddPeopleView: View {
                 dismiss()
             } catch {
                 Log.database.error("error adding people to group: \(error.localizedDescription, privacy: .public)")
-                errorMessage = "we couldn't add them to the group. please try again."
+                errorMessage = ExplicitMode.flair("we couldn't add them to the group. please try again.", "we couldn't add them. maybe they sensed it coming. try again.")
                 isSaving = false
             }
         }
@@ -566,4 +586,5 @@ struct AddPeopleView: View {
 
 #Preview {
     GroupsTabView()
+        .environment(DeepLinkRouter.shared)
 }

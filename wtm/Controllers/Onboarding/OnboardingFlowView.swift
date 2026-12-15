@@ -22,6 +22,7 @@ enum OnboardingStep: Hashable {
     case phoneNumber
     case verification
     case name
+    case handle
     case finishingUp
 }
 
@@ -47,20 +48,14 @@ struct OnboardingFlowView: View {
         // Every step draws its own heading, so the navigation bar would only
         // add an empty strip. The stack still provides the swipe-back gesture.
         .toolbar(.hidden, for: .navigationBar)
-        .alert(
+        .wtmAlert(
             model.activeError?.alertTitle ?? "something went wrong",
             isPresented: Binding(
                 get: { model.activeError != nil },
                 set: { if !$0 { model.activeError = nil } }
-            )
-        ) {
-            Button("okay", role: .cancel) { model.activeError = nil }
-        } message: {
-            Text(model.activeError?.errorDescription ?? "")
-        }
-        // The `.tint(.wtmDarkBlue)` above keeps the flow itself blue; this
-        // only reaches the alert, which sits outside it in the chain.
-        .plainDialogButtons()
+            ),
+            message: model.activeError?.errorDescription
+        )
     }
 
     @ViewBuilder
@@ -74,7 +69,9 @@ struct OnboardingFlowView: View {
                 onSignedIn: onFinished
             )
         case .name:
-            NameStep { path.append(.finishingUp) }
+            NameStep { path.append(.handle) }
+        case .handle:
+            HandleStep { path.append(.finishingUp) }
         case .finishingUp:
             FinishingUpStep(onFinished: onFinished)
         }

@@ -35,26 +35,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate, MessagingDelegate {
         }
 
         syncVersionPreference()
-        configureAlertAppearance()
 
         return true
-    }
-
-    /// Alert and action-sheet buttons pick up the app's tint, so every choice
-    /// in every alert read as brand blue. `label` is the neutral text colour
-    /// and swaps with light and dark mode on its own.
-    ///
-    /// Destructive actions are unaffected: UIKit draws those red from the
-    /// action's style rather than from the tint, so "delete account" and
-    /// "log out" still read as the dangerous ones.
-    ///
-    /// This covers the alerts raised from UIKit — `AlertManager`'s. It does
-    /// *not* reach SwiftUI's `.alert`: SwiftUI sets the tint on the alert
-    /// controller itself, from the environment the presentation modifier was
-    /// attached in, and that beats the appearance proxy. Those are handled by
-    /// `plainDialogButtons()` at each call site instead.
-    private func configureAlertAppearance() {
-        UIView.appearance(whenContainedInInstancesOf: [UIAlertController.self]).tintColor = .label
     }
 
     private func syncVersionPreference() {
@@ -221,6 +203,17 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+
+        // "Added to a group" pushes carry a group but no request, and have no
+        // action buttons, so any response to one just opens the group.
+        if userInfo["type"] as? String == "groupAdded" {
+            if let groupID = userInfo["groupId"] as? String, !groupID.isEmpty {
+                DeepLinkRouter.shared.openGroup(groupID: groupID)
+            }
+            completionHandler()
+            return
+        }
+
         let target = Self.boredRequestIdentifiers(from: userInfo)
 
         // Identify the action by matching its identifier. A plain tap on the
@@ -247,9 +240,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             // to finish before we report back or the system can suspend us
             // mid-flight.
             Log.push.info("Bored push answered with a custom message")
+            // There's no screen to warn on here, so with explicit mode off the
+            // blocked words are starred out rather than the reply refused.
+            let message = ExplicitMode.isOn ? typed : ProfanityManager.shared.censored(typed)
             let choice = BoredResponseChoice(
                 status: BoredResponseCategory.uncategorized.rawValue,
-                substatus: typed
+                substatus: message
             )
             Task {
                 await Self.submit(choice, to: target)

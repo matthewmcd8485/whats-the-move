@@ -6,6 +6,7 @@
 import SwiftUI
 
 struct EditStatusView: View {
+    @Environment(\.explicitMode) private var explicit
     var onSelect: (Status) -> Void = { _ in }
 
     var body: some View {
@@ -16,12 +17,14 @@ struct EditStatusView: View {
                     .foregroundStyle(Color.wtmDarkBlue)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("what would you like to change your status to?")
+                Text((explicit ? "what's the vibe? be honest, we can tell." : "what would you like to change your status to?"))
                     .font(.wtmSubtitle)
                     .foregroundStyle(Color.wtmSecondaryLabel)
                     .padding(.top, 8)
 
-                VStack(spacing: 20) {
+                // Tightened so all four rows fit above the tab bar without
+                // scrolling now that custom has joined the traffic lights.
+                VStack(spacing: 12) {
                     ForEach(Status.allCases) { status in
                         Button {
                             onSelect(status)
@@ -31,7 +34,7 @@ struct EditStatusView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.top, 30)
+                .padding(.top, 20)
             }
             .padding(.horizontal, WTMLayout.sideMargin)
             .padding(.top, 8)
@@ -45,14 +48,14 @@ struct EditStatusView: View {
     private func statusRow(for status: Status) -> some View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: status.iconName)
-                .font(.system(size: 60, weight: .regular))
+                .font(.system(size: 46, weight: .regular))
                 .foregroundStyle(Color(status.iconColorName))
-                .frame(width: 80, height: 80)
+                .frame(width: 60, height: 60)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(status.displayTitle)
-                        .font(.wtmBold(34, relativeTo: .title))
+                        .font(.wtmBold(28, relativeTo: .title))
                     if let trailing = status.titleTrailing {
                         Text(trailing)
                             .font(.wtmRegular(12, relativeTo: .caption))
@@ -68,8 +71,8 @@ struct EditStatusView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 120)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 96)
         .background(Color(status.backgroundColorName))
         .clipShape(RoundedRectangle(cornerRadius: 25))
         .contentShape(.rect)

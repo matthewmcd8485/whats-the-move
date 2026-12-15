@@ -38,29 +38,30 @@ struct HomeScreenView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task { await checkForNewRelease() }
-        // Restores the blue for everything above it, so only the alerts below
-        // pick up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("no friends yet", isPresented: $showNoRecipientsAlert) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text("you need at least one friend or friend group before you can send requests.\n\ngo to the \"friends\" tab to add someone.")
-        }
-        .alert("nice try, dingbat", isPresented: $showTimeoutAlert) {
-            Button("yeah, i'm sad and lonely", role: .cancel) {}
-        } message: {
-            Text("you're still in timeout from when you sent a mass notification to all of your friends. \n\nwe understand how sad and lonely you must be. but if your friends actually cared about you, we wouldn't be in this predicament, would we?\n\nthink about that while you wait until your timeout is over.")
-        }
-        .alert("new version available", isPresented: $showNewVersionAlert) {
-            Button("no, screw you", role: .cancel) {}
-            Button("ok, bet") {
-                guard let url = URL(string: "https://apps.apple.com/us/app/whats-the-move/id1574130925") else { return }
-                UIApplication.shared.open(url)
-            }
-        } message: {
-            Text("\"wtm?\" v\(newVersionString) is now available on the app store. please visit the app store to update it!")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "no friends yet",
+            isPresented: $showNoRecipientsAlert,
+            message: ExplicitMode.flair("you need at least one friend or friend group before you can send requests.\n\ngo to the \"friends\" tab to add someone.", "you can't send requests to nobody.\n\nwell, you can, but that's called a diary. go add someone in the \"friends\" tab.")
+        )
+        .wtmAlert(
+            ExplicitMode.flair("nice try, dingbat", "nice try, dumbass"),
+            isPresented: $showTimeoutAlert,
+            message: "you're still in timeout from when you sent a mass notification to all of your friends. \n\nwe understand how sad and lonely you must be. but if your friends actually cared about you, we wouldn't be in this predicament, would we?\n\nthink about that while you wait until your timeout is over.",
+            actions: [WTMAlertAction("yeah, i'm sad and lonely", style: .primary)]
+        )
+        .wtmAlert(
+            "new version available",
+            isPresented: $showNewVersionAlert,
+            message: "\"wtm?\" v\(newVersionString) is now available on the app store. please visit the app store to update it!",
+            actions: [
+                WTMAlertAction("ok, bet", style: .primary) {
+                    guard let url = URL(string: "https://apps.apple.com/us/app/whats-the-move/id1574130925") else { return }
+                    UIApplication.shared.open(url)
+                },
+                WTMAlertAction(ExplicitMode.flair("no, screw you", "no, fuck you"))
+            ]
+        )
     }
 
     private func handleBoredTap() {

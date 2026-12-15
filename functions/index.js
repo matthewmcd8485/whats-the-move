@@ -31,14 +31,24 @@
  *   server-side. The app used to download the entire `users` collection and
  *   match locally, which read every account in the database on every contact
  *   import; the security rules now refuse to enumerate `users` at all.
+ *
+ * - `setHandle` (callable) — claims, changes or drops a handle. The only
+ *   way one gets written: the rules refuse `Handle` from the app, so the
+ *   blocked-words and uniqueness checks here can't be skipped.
  */
 
 const { initializeApp } = require("firebase-admin/app");
-const { getFirestore } = require("firebase-admin/firestore");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
-const { onDocumentCreated, onDocumentUpdated } = require("firebase-functions/v2/firestore");
+const {
+  onDocumentCreated,
+  onDocumentUpdated,
+  onDocumentUpdatedWithAuthContext,
+} = require("firebase-functions/v2/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { logger } = require("firebase-functions/v2");
+const { containsProfanity } = require("./profanity");
+const { normalizeHandle, handleProblem } = require("./handles");
 
 initializeApp();
 
@@ -53,6 +63,9 @@ const COLLECTIONS = {
   friendGroups: "friend groups",
   boredRequests: "bored requests",
   blockedUsers: "blocked users",
+  // One document per claimed handle, named after it. The name is what makes
+  // a handle unique.
+  handles: "handles",
 };
 
 // Requests are top-level now, so this is a one-segment path rather than the
@@ -75,11 +88,15 @@ const REQUEST_FIELDS = {
   recipients: "Recipients",
   availabilitySuffix: " Availability",
   substatusSuffix: " Substatus",
+  // See `FirestoreKeys.BoredRequest.quietEditField` in the app.
+  quietEditSuffix: " Quiet Edit",
 };
 
 const USER_FIELDS = {
   fcmToken: "FCM Token",
   status: "Status",
+  // True when `status` is the "busy" stand-in for a custom status.
+  customStatus: "Custom Status",
   name: "Name",
   userIdentifier: "User Identifier",
   phoneNumber: "Phone Number",
@@ -94,6 +111,8 @@ const USER_FIELDS = {
   substatus: "Substatus",
   joined: "Joined",
   explicit: "Explicit",
+  // The handle, without the "@". Written only by `setHandle`.
+  handle: "Handle",
 };
 
 const GROUP_FIELDS = {
@@ -190,6 +209,9 @@ async function resolveRecipients(db, groupId, actorUID, people) {
 
   const tokens = [];
   const tokenToUID = new Map();
+  // Tokens whose owner has explicit mode on — the only ones a response push
+  // may carry explicit words to.
+  const explicitTokens = new Set();
   for (let i = 0; i < userDocs.length; i++) {
     const userDoc = userDocs[i];
     if (!userDoc.exists) continue;
@@ -203,9 +225,10 @@ async function resolveRecipients(db, groupId, actorUID, people) {
     }
     tokens.push(token);
     tokenToUID.set(token, candidateUIDs[i]);
+    if (userDoc.get(USER_FIELDS.explicit) === true) explicitTokens.add(token);
   }
 
-  return { tokens, tokenToUID, groupDoc };
+  return { tokens, tokenToUID, explicitTokens, groupDoc };
 }
 
 /** Clears FCM tokens that the service reports as dead. */
@@ -427,6 +450,13 @@ exports.fanOutBoredResponse = onDocumentUpdated(
       return;
     }
 
+    // The app censoring an answer already given after its author turned
+    // explicit mode off. Not a new answer, so nobody needs telling.
+    if (after[`${responderUID}${REQUEST_FIELDS.quietEditSuffix}`] === true) {
+      logger.info("Quiet edit to a response, not relaying", { requestId, groupId, responderUID });
+      return;
+    }
+
     const availability = after[`${responderUID}${REQUEST_FIELDS.availabilitySuffix}`];
     const substatus = after[`${responderUID}${REQUEST_FIELDS.substatusSuffix}`];
     if (typeof substatus !== "string" || substatus.length === 0) {
@@ -443,7 +473,7 @@ exports.fanOutBoredResponse = onDocumentUpdated(
       return;
     }
 
-    const { tokens, tokenToUID, groupDoc } = await resolveRecipients(
+    const { tokens, tokenToUID, explicitTokens, groupDoc } = await resolveRecipients(
       db,
       groupId,
       responderUID,
@@ -456,7 +486,16 @@ exports.fanOutBoredResponse = onDocumentUpdated(
 
     const titleFor = RESPONSE_TITLES[availability] || RESPONSE_TITLES["custom"];
     const title = titleFor(responderName);
-    const body = `they said "${substatus}"`;
+    // Explicit words only go to people who've opted into them. Everyone else
+    // is told there's something to see, and sees it behind the app's
+    // tap-to-reveal — so their copy leaves the words out of `data` too.
+    const isExplicit = containsProfanity(substatus);
+    const audiences = isExplicit
+      ? [
+          { tokens: tokens.filter((t) => explicitTokens.has(t)), body: `they said "${substatus}"`, substatus },
+          { tokens: tokens.filter((t) => !explicitTokens.has(t)), body: "they said something naughty. open the app to see it.", substatus: "" },
+        ]
+      : [{ tokens, body: `they said "${substatus}"`, substatus }];
 
     // A direct group's name isn't anything a person chose, so it's only worth
     // showing for real groups — same rule the request screens follow.
@@ -464,62 +503,67 @@ exports.fanOutBoredResponse = onDocumentUpdated(
     const groupName = groupDoc.get(GROUP_FIELDS.name);
     const subtitle = !isDirect && typeof groupName === "string" ? groupName : null;
 
-    const message = {
-      tokens,
-      notification: { title, body },
-      data: {
+    for (const audience of audiences) {
+      if (audience.tokens.length === 0) continue;
+      const { body } = audience;
+
+      const message = {
+        tokens: audience.tokens,
+        notification: { title, body },
+        data: {
+          requestId,
+          groupId,
+          responderUID,
+          responder: responderName,
+          availability: typeof availability === "string" ? availability : "custom",
+          substatus: audience.substatus,
+        },
+        apns: {
+          headers: {
+            // Never time-sensitive: an answer is worth knowing, not worth
+            // breaking through a Focus for.
+            "apns-priority": "5",
+            "apns-push-type": "alert",
+          },
+          payload: {
+            aps: {
+              // Spelled out here rather than left to the common `notification`
+              // block, because a subtitle has no equivalent there.
+              alert: {
+                title,
+                ...(subtitle ? { subtitle } : {}),
+                body,
+              },
+              sound: "default",
+              // Same thread as the request, so an answer files itself under the
+              // notification it's answering.
+              "thread-id": groupId,
+              "interruption-level": "active",
+              // No `category`: a response carries no reply buttons of its own.
+              // Tapping it still deep-links, off `requestId` / `groupId` above.
+            },
+          },
+        },
+        android: {
+          priority: "normal",
+          notification: { channelId: "wtm_default" },
+        },
+      };
+
+      const response = await getMessaging().sendEachForMulticast(message);
+
+      logger.info("Response fan-out complete", {
         requestId,
         groupId,
         responderUID,
-        responder: responderName,
-        availability: typeof availability === "string" ? availability : "custom",
-        substatus,
-      },
-      apns: {
-        headers: {
-          // Never time-sensitive: an answer is worth knowing, not worth
-          // breaking through a Focus for.
-          "apns-priority": "5",
-          "apns-push-type": "alert",
-        },
-        payload: {
-          aps: {
-            // Spelled out here rather than left to the common `notification`
-            // block, because a subtitle has no equivalent there.
-            alert: {
-              title,
-              ...(subtitle ? { subtitle } : {}),
-              body,
-            },
-            sound: "default",
-            // Same thread as the request, so an answer files itself under the
-            // notification it's answering.
-            "thread-id": groupId,
-            "interruption-level": "active",
-            // No `category`: a response carries no reply buttons of its own.
-            // Tapping it still deep-links, off `requestId` / `groupId` above.
-          },
-        },
-      },
-      android: {
-        priority: "normal",
-        notification: { channelId: "wtm_default" },
-      },
-    };
-
-    const response = await getMessaging().sendEachForMulticast(message);
-
-    logger.info("Response fan-out complete", {
-      requestId,
-      groupId,
-      responderUID,
-      availability,
-      delivered: response.successCount,
-      failed: response.failureCount,
-      totalRecipients: tokens.length,
-    });
-
-    await clearStaleTokens(db, response, tokens, tokenToUID);
+        availability,
+        delivered: response.successCount,
+        failed: response.failureCount,
+        explicit: isExplicit,
+        totalRecipients: audience.tokens.length,
+      });
+      await clearStaleTokens(db, response, audience.tokens, tokenToUID);
+    }
   },
 );
 
@@ -563,10 +607,13 @@ function publicProfile(doc) {
     // keeps in the Keychain.
     "FCM Token": "",
     "Status": doc.get(USER_FIELDS.status) || "",
+    // Older builds ignore this and show the "busy" stand-in in `Status`.
+    "Custom Status": doc.get(USER_FIELDS.customStatus) === true,
     "Substatus": doc.get(USER_FIELDS.substatus) || "",
     "Profile Image URL": doc.get(USER_FIELDS.profileImageURL) || "",
     "Joined": doc.get(USER_FIELDS.joined) || "",
     "Explicit": doc.get(USER_FIELDS.explicit) === true,
+    "Handle": doc.get(USER_FIELDS.handle) || "",
   };
 }
 
@@ -658,3 +705,175 @@ exports.findUsersByPhone = onCall({ region: REGION }, async (request) => {
 
   return { matches };
 });
+
+// MARK: - Handles
+
+/**
+ * Claims a handle for the caller, releasing any they held before.
+ *
+ * Takes `{ handle: string | null }`; null (or "") drops the current one, which
+ * account deletion uses to free it up. Returns `{ handle }`, what the account
+ * holds afterwards.
+ *
+ * Refusals carry `details.reason`, which the app maps to a message:
+ * `invalid-argument` for a handle that breaks a rule (see handles.js), and
+ * `already-exists` when someone else holds it.
+ *
+ * Uniqueness comes from `handles/{handle}`: the claim reads that document and
+ * writes it in the same transaction as the profile, so two people racing for
+ * one handle can't both get it.
+ */
+exports.setHandle = onCall({ region: REGION }, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Sign in first.");
+  }
+  const uid = request.auth.uid;
+
+  const raw = request.data ? request.data.handle : null;
+  if (raw !== null && raw !== undefined && typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "handle must be a string or null.", { reason: "badCharacters" });
+  }
+  const handle = raw ? normalizeHandle(raw) : null;
+  if (handle) {
+    const problem = handleProblem(handle);
+    if (problem) {
+      throw new HttpsError("invalid-argument", `Handle refused: ${problem}.`, { reason: problem });
+    }
+  }
+
+  const db = getFirestore();
+  const userRef = db.collection(COLLECTIONS.users).doc(uid);
+  const handles = db.collection(COLLECTIONS.handles);
+
+  await db.runTransaction(async (tx) => {
+    // Every read before any write, as transactions require.
+    const user = await tx.get(userRef);
+    if (!user.exists) {
+      throw new HttpsError("failed-precondition", "No profile for this account.");
+    }
+    if (handle && user.get(USER_FIELDS.name) === "user deleted") {
+      throw new HttpsError("failed-precondition", "This account has been deleted.");
+    }
+
+    const current = user.get(USER_FIELDS.handle) || null;
+    if (current === handle) return;
+
+    const newRef = handle ? handles.doc(handle) : null;
+    const oldRef = current ? handles.doc(current) : null;
+    const [claimed, previous] = await Promise.all([
+      newRef ? tx.get(newRef) : null,
+      oldRef ? tx.get(oldRef) : null,
+    ]);
+
+    if (claimed && claimed.exists && claimed.get("User Identifier") !== uid) {
+      throw new HttpsError("already-exists", "Handle taken.", { reason: "taken" });
+    }
+
+    // Only release the old one if it's still ours.
+    if (previous && previous.exists && previous.get("User Identifier") === uid) {
+      tx.delete(oldRef);
+    }
+    if (newRef) {
+      tx.set(newRef, { "User Identifier": uid, "Claimed": FieldValue.serverTimestamp() });
+    }
+    tx.update(userRef, { [USER_FIELDS.handle]: handle || FieldValue.delete() });
+  });
+
+  logger.info("Handle updated", { uid, claimed: handle !== null });
+  return { handle };
+});
+
+// MARK: - Added to a group
+
+/**
+ * Tells people they've been added to a group.
+ *
+ * The app adds members with an `arrayUnion` on `People`, and a new group is
+ * created holding only its owner before anyone else is added, so diffing
+ * `People` on update catches both "made a group with you" and "added you to
+ * an existing one". The auth context says who made the write, which the rules
+ * already require to be a member, so that's who gets named in the push.
+ *
+ * Direct groups are skipped: they back 1:1 requests and aren't anything a
+ * person would recognise as being "added to".
+ */
+exports.notifyAddedToGroup = onDocumentUpdatedWithAuthContext(
+  { document: `${COLLECTIONS.friendGroups}/{groupId}`, region: REGION },
+  async (event) => {
+    const before = event.data && event.data.before ? event.data.before.data() : null;
+    const after = event.data && event.data.after ? event.data.after.data() : null;
+    if (!before || !after) return;
+    if (after[GROUP_FIELDS.direct] === true) return;
+
+    const groupId = event.params.groupId;
+    const beforePeople = new Set(
+      Array.isArray(before[GROUP_FIELDS.people]) ? before[GROUP_FIELDS.people] : [],
+    );
+    const afterPeople = Array.isArray(after[GROUP_FIELDS.people]) ? after[GROUP_FIELDS.people] : [];
+    const added = afterPeople.filter((uid) => typeof uid === "string" && !beforePeople.has(uid));
+    if (added.length === 0) return;
+
+    // Only app users can write groups under the rules, so anything else is an
+    // admin or console edit, and there's nobody to credit or block-check.
+    const adderUID = event.authType === "app_user" ? event.authId : null;
+    if (!adderUID) {
+      logger.info("Group members added without a user auth context", { groupId, authType: event.authType });
+      return;
+    }
+
+    const db = getFirestore();
+    const adderDoc = await db.collection(COLLECTIONS.users).doc(adderUID).get();
+    const adderName = adderDoc.exists ? adderDoc.get(USER_FIELDS.name) : null;
+    if (!adderName) {
+      logger.warn("Could not resolve the adder's name", { groupId, adderUID });
+      return;
+    }
+
+    // Same filtering as the request pushes: drops the adder, blocked pairs,
+    // "do not disturb" and dead tokens.
+    const { tokens, tokenToUID } = await resolveRecipients(db, groupId, adderUID, added);
+    if (tokens.length === 0) {
+      logger.info("No deliverable tokens for group add", { groupId });
+      return;
+    }
+
+    const groupName = after[GROUP_FIELDS.name];
+    const title =
+      typeof groupName === "string" && groupName.length > 0
+        ? `${adderName} added you to ${groupName}`
+        : `${adderName} added you to a group`;
+    const body = "see who else is in";
+
+    const message = {
+      tokens,
+      notification: { title, body },
+      data: { type: "groupAdded", groupId, adderUID, adder: adderName },
+      apns: {
+        headers: { "apns-priority": "5", "apns-push-type": "alert" },
+        payload: {
+          aps: {
+            sound: "default",
+            "thread-id": groupId,
+            "interruption-level": "active",
+          },
+        },
+      },
+      android: {
+        priority: "normal",
+        notification: { channelId: "wtm_default" },
+      },
+    };
+
+    const response = await getMessaging().sendEachForMulticast(message);
+
+    logger.info("Group add push complete", {
+      groupId,
+      adderUID,
+      added: added.length,
+      delivered: response.successCount,
+      failed: response.failureCount,
+    });
+
+    await clearStaleTokens(db, response, tokens, tokenToUID);
+  },
+);

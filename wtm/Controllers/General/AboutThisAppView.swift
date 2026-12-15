@@ -9,6 +9,7 @@ import SwiftUI
 import StoreKit
 
 struct AboutThisAppView: View {
+    @Environment(\.explicitMode) private var explicit
     private static let tipProductID = "com.matthew.wtm.tipjar"
     private static let appleID = "1574130925"
 
@@ -32,7 +33,7 @@ struct AboutThisAppView: View {
                 }
 
                 VStack(spacing: 8) {
-                    Text("created with haste by matt")
+                    Text(("created with haste by matt"))
                         .font(.custom("SuperBasic-Bold", size: 17))
                         .foregroundStyle(Color("secondaryWhite"))
                 }
@@ -44,7 +45,9 @@ struct AboutThisAppView: View {
                 Spacer(minLength: 0)
 
                 VStack(spacing: 6) {
-                    Text(didTip ? "you're pretty cool, believe it or not" : "help pay my rent")
+                    Text(didTip
+                         ? (explicit ? "you're actually kind of hot, believe it or not" : "you're pretty cool, believe it or not")
+                         : ("help pay my rent"))
                         .font(.custom("SuperBasic-Bold", size: 15))
                         .foregroundStyle(didTip ? Color.green : Color("secondaryWhite"))
                     Button(action: tipTapped) {
@@ -60,7 +63,7 @@ struct AboutThisAppView: View {
                 }
 
                 VStack(spacing: 6) {
-                    Text("tell me how talented i am!")
+                    Text((explicit ? "tell me how talented i am. lie if you have to." : "tell me how talented i am!"))
                         .font(.custom("SuperBasic-Bold", size: 15))
                         .foregroundStyle(Color("secondaryWhite"))
                     Button(action: reviewTapped) {

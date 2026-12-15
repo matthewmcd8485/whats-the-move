@@ -178,11 +178,10 @@ struct StatusPill: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // Filled and flat rather than the hierarchical outline used in
-            // list rows: against the pill's pale wash a solid glyph reads as
-            // part of the badge instead of a faint sticker on top of it.
-            // `nosign` has no fill variant and falls back to itself, which is
-            // already solid enough to match.
+            // Filled and flat rather than the hierarchical outline used in list
+            // rows. Symbol and text both take the status's opposite shade —
+            // dark on the bright light-mode pill, bright on the muted
+            // dark-mode one — since no single colour reads on all six.
             Image(systemName: status.iconName)
                 .font(.system(size: 18, weight: .regular))
                 .symbolVariant(.fill)
@@ -193,7 +192,7 @@ struct StatusPill: View {
             // substatus, so the pill is never a lone symbol.
             Text(substatus.isEmpty ? status.displayTitle : substatus.lowercased())
                 .font(.wtmBold(18, relativeTo: .body))
-                .foregroundStyle(Color("secondaryBlack"))
+                .foregroundStyle(Color(status.iconColorName))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)

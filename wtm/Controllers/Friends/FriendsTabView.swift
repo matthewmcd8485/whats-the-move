@@ -2,8 +2,8 @@
 //  FriendsTabView.swift
 //  wtm?
 //
-//  The "friends" tab: my friends, incoming requests, adding by phone number,
-//  importing from contacts, and the person detail screen.
+//  The "friends" tab: my friends, incoming requests, adding by handle or
+//  phone number, importing from contacts, and the person detail screen.
 //
 //  Replaces RequestsViewController, AddFriendsViewController,
 //  FriendVerifyViewController, ImportContactsViewController and
@@ -21,6 +21,10 @@ enum FriendsRoute: Hashable {
     case importContacts
     /// Looking up someone by phone number before sending a request.
     case verify(phoneNumber: String)
+    /// The same, by handle (stored without the "@").
+    case verifyHandle(String)
+    /// The same, for someone whose shared profile link was opened.
+    case verifyUID(String)
     case detail(uid: String, name: String)
 
     // The bored flow, run here rather than in the home tab. Starting a
@@ -45,6 +49,7 @@ enum FriendsRoute: Hashable {
 // MARK: - Root
 
 struct FriendsTabView: View {
+    @Environment(DeepLinkRouter.self) private var deepLinks
     @State private var path: [FriendsRoute] = []
 
     var body: some View {
@@ -61,6 +66,25 @@ struct FriendsTabView: View {
             }
         }
         .tint(.wtmDarkBlue)
+        // Covers both a link opened while this tab exists and one parked
+        // before it did: `task(id:)` runs on appear and again on every change.
+        .task(id: deepLinks.profileUID) { openLinkedProfile() }
+    }
+
+    /// A friend's link opens their profile; anyone else's opens the
+    /// add-friend screen. Replaces whatever was on the stack, since the link
+    /// is where the person asked to be.
+    private func openLinkedProfile() {
+        guard let uid = deepLinks.profileUID else { return }
+        deepLinks.clearProfile()
+        // Your own link is handled by the tab bar, which shows you your tab.
+        guard uid != SecureStorage.uid else { return }
+
+        if let name = LocalCacheManager.shared.cachedName(forUID: uid) {
+            path = [.detail(uid: uid, name: name)]
+        } else {
+            path = [.verifyUID(uid)]
+        }
     }
 
     @ViewBuilder
@@ -71,12 +95,17 @@ struct FriendsTabView: View {
         case .addFriends:
             AddFriendsView(
                 onSearch: { path.append(.verify(phoneNumber: $0)) },
+                onSearchHandle: { path.append(.verifyHandle($0)) },
                 onImportContacts: { path.append(.importContacts) }
             )
         case .importContacts:
             ImportContactsView(onSelect: { path.append(.verify(phoneNumber: $0)) })
         case .verify(let phoneNumber):
             FriendVerifyView(phoneNumber: phoneNumber, onFinished: { path.removeAll() })
+        case .verifyHandle(let handle):
+            FriendVerifyView(handle: handle, onFinished: { path.removeAll() })
+        case .verifyUID(let uid):
+            FriendVerifyView(uid: uid, onFinished: { path.removeAll() })
         case .detail(let uid, let name):
             FriendDetailView(uid: uid, name: name) { user in
                 path.append(.boredActivity(.friend(uid: user.uid, name: user.name)))
@@ -167,6 +196,7 @@ final class RequestsModel {
 }
 
 struct RequestsView: View {
+    @Environment(\.explicitMode) private var explicit
     @State private var model = RequestsModel()
     @State private var pending: FriendRequest?
 
@@ -175,24 +205,18 @@ struct RequestsView: View {
             content
         }
         .task { await model.load() }
-        // Restores the blue for everything above it, so only the dialog below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .confirmationDialog(
-            "wow, you have friends!",
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            titleVisibility: .visible,
-            presenting: pending
-        ) { request in
-            Button("accept") {
-                Task { await model.accept(request) }
-            }
-            Button("delete", role: .destructive) { model.decline(request) }
-            Button("cancel", role: .cancel) {}
-        } message: { request in
-            Text("add \(request.name) as a friend?")
+        .wtmAlert(ExplicitMode.flair("wow, you have friends!", "holy shit, you have friends!"), item: $pending) { request in
+            "add \(request.name) as a friend?"
+        } actions: { request in
+            [
+                WTMAlertAction("accept", style: .primary) {
+                    Task { await model.accept(request) }
+                },
+                WTMAlertAction("delete", style: .destructive) { model.decline(request) },
+                WTMAlertAction("cancel")
+            ]
         }
-        .plainDialogButtons()
     }
 
     @ViewBuilder
@@ -201,7 +225,7 @@ struct RequestsView: View {
             CenteredMessage(text: "loading...", color: .wtmDarkBlue)
         } else if model.requests.isEmpty {
             CenteredMessage(
-                text: "no pending requests.\n\nlooks like no one wants to be your friend.\n\ntragic.",
+                text: (explicit ? "no pending requests.\n\nwe'd call it a slow day, but it's always like this for you." : "no pending requests.\n\nlooks like no one wants to be your friend.\n\ntragic."),
                 font: .wtmRegular(18, relativeTo: .body)
             )
         } else {
@@ -234,10 +258,29 @@ struct RequestsView: View {
 // MARK: - Add friends
 
 struct AddFriendsView: View {
+    /// What the search box is looking for.
+    enum SearchMode: String, CaseIterable, Identifiable {
+        case handle
+        case phone
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .handle: "handle"
+            case .phone: "phone number"
+            }
+        }
+    }
+
+    @Environment(\.explicitMode) private var explicit
     var onSearch: (String) -> Void = { _ in }
+    var onSearchHandle: (String) -> Void = { _ in }
     var onImportContacts: () -> Void = {}
 
+    @State private var mode: SearchMode = .handle
     @State private var phoneNumber = ""
+    @State private var handle = ""
     @State private var errorTitle = ""
     @State private var errorMessage = ""
     @State private var showError = false
@@ -245,17 +288,43 @@ struct AddFriendsView: View {
     var body: some View {
         ScreenScaffold(
             title: "add friends",
-            subtitle: "add friends by phone number using the search bar above."
+            subtitle: "find friends by their handle or phone number."
         ) {
             VStack(spacing: 24) {
-                PhoneNumberFieldView(text: $phoneNumber, onSubmit: search)
+                Picker("search by", selection: $mode) {
+                    ForEach(SearchMode.allCases) { option in
+                        Text(option.label).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                switch mode {
+                case .handle:
+                    HStack(spacing: 2) {
+                        Text(verbatim: "@")
+                            .foregroundStyle(Color.wtmSecondaryLabel)
+                            .accessibilityHidden(true)
+                        TextField("joe-mama", text: $handle)
+                            .multilineTextAlignment(.leading)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.asciiCapable)
+                            .submitLabel(.search)
+                            .onSubmit(search)
+                            .accessibilityLabel("friend's handle")
+                    }
                     .frame(height: 40)
                     .onboardingField()
-                    .accessibilityLabel("friend's phone number")
+                case .phone:
+                    PhoneNumberFieldView(text: $phoneNumber, onSubmit: search)
+                        .frame(height: 40)
+                        .onboardingField()
+                        .accessibilityLabel("friend's phone number")
+                }
 
                 PrimaryActionButton(title: "search", action: search)
 
-                Text("or, because you're lazy, you can look through your contacts to find friends.")
+                Text((explicit ? "or skip the typing and let us snoop through your contacts. we won't tell anyone what we see." : "or, because you're lazy, you can look through your contacts to find friends."))
                     .font(.wtmSubtitle)
                     .foregroundStyle(Color.wtmSecondaryLabel)
                     .multilineTextAlignment(.center)
@@ -269,22 +338,38 @@ struct AddFriendsView: View {
         }
         .contentShape(.rect)
         .onTapGesture(perform: dismissKeyboard)
-        // Restores the blue for everything above it, so only the alert below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert(errorTitle, isPresented: $showError) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text(errorMessage)
-        }
-        .plainDialogButtons()
+        .wtmAlert(errorTitle, isPresented: $showError, message: errorMessage)
     }
 
     private func search() {
+        switch mode {
+        case .handle: searchHandle()
+        case .phone: searchPhone()
+        }
+    }
+
+    private func searchHandle() {
+        let entered = Handles.normalize(handle)
+        guard !entered.isEmpty else {
+            return fail("no handle entered", ExplicitMode.flair("type a handle before searching. we can't read minds.", "the box is empty. we're good, but we're not fucking psychic."))
+        }
+        guard entered != Handles.mine else {
+            return fail("slow your roll", ExplicitMode.flair("that's your handle.\nmaybe try making real friends?", "that's your handle.\nwe know you're all you've got, but still."))
+        }
+        // Anything that couldn't be a handle can't belong to anyone, so say
+        // so here rather than on the next screen.
+        if let problem = Handles.problem(with: entered), problem != .explicit, problem != .reserved {
+            return fail("that's not a handle", problem.message)
+        }
+        onSearchHandle(entered)
+    }
+
+    private func searchPhone() {
         let entered = phoneNumber.trimmingCharacters(in: .whitespaces)
 
         guard entered.contains(where: \.isNumber) else {
-            return fail("no phone number entered", "please enter a number before continuing.")
+            return fail("no phone number entered", ExplicitMode.flair("please enter a number before continuing.", "the box is empty. we're good, but we're not psychic."))
         }
         // Asked of the numbering plan rather than of the string. The old
         // check was a "+" prefix, which passed "+" followed by anything and
@@ -293,7 +378,7 @@ struct AddFriendsView: View {
             return fail("incorrect formatting", "that doesn't look like a phone number we can reach. check the country and try again.")
         }
         guard !PhoneNumbers.same(entered, SecureStorage.phoneNumber ?? "") else {
-            return fail("slow your roll", "you can't add yourself as a friend.\nmaybe try making real ones?")
+            return fail("slow your roll", ExplicitMode.flair("you can't add yourself as a friend.\nmaybe try making real ones?", "you can't add yourself as a friend.\nwe know you're all you've got, but still."))
         }
 
         // Handed on in E.164 so the next screen searches for a number rather
@@ -318,6 +403,71 @@ final class FriendVerifyModel {
     /// Set when the flow can't continue; the view shows it then pops.
     var blockingMessage: (title: String, message: String)?
 
+    /// Who to look for.
+    enum Lookup {
+        case phone(String)
+        case handle(String)
+        /// From a shared profile link.
+        case uid(String)
+    }
+
+    func search(_ lookup: Lookup) async {
+        switch lookup {
+        case .phone(let number): await search(phoneNumber: number)
+        case .handle(let handle): await search(handle: handle)
+        case .uid(let uid): await search(uid: uid)
+        }
+    }
+
+    private static var linkMissMessage: (String, String) {
+        ("user not found", ExplicitMode.flair("that link doesn't lead to anyone.\nthey might have deleted their account.", "that link doesn't lead to anyone.\nthey deleted their account. maybe it was something you said."))
+    }
+
+    func search(uid: String) async {
+        defer { isLoading = false }
+        do {
+            let found = try await DatabaseManager.shared.downloadUser(uid: uid)
+            guard !found.name.isEmpty, found.name != "user deleted" else {
+                blockingMessage = Self.linkMissMessage
+                return
+            }
+            accept(found)
+        } catch {
+            blockingMessage = Self.linkMissMessage
+        }
+    }
+
+    private static var handleMissMessage: (String, String) {
+        ("user not found", ExplicitMode.flair("nobody's going by that handle.\ncheck the spelling and try again.", "nobody's going by that handle.\nyour friend might be imaginary. that's fine, but they can't use the app."))
+    }
+
+    func search(handle: String) async {
+        defer { isLoading = false }
+        do {
+            let found = try await DatabaseManager.shared.findUser(handle: handle)
+            guard !found.name.isEmpty else {
+                blockingMessage = Self.handleMissMessage
+                return
+            }
+            accept(found)
+        } catch {
+            blockingMessage = Self.handleMissMessage
+        }
+    }
+
+    /// Takes a search result unless either of you has blocked the other.
+    private func accept(_ found: User) {
+        if ReportingManager.shared.userIsBlocked(theirUID: found.uid)
+            || ReportingManager.shared.userBlockedYou(theirUID: found.uid) {
+            blockingMessage = (
+                "user is blocked",
+                "either they blocked you or you blocked them.\nwe don't know, though.\nit's not really our business.\n\nsorry for any drama this may cause..."
+            )
+            return
+        }
+        user = found
+    }
+
     func search(phoneNumber: String) async {
         defer { isLoading = false }
         do {
@@ -327,20 +477,12 @@ final class FriendVerifyModel {
             // same account rather than only an exact string match.
             let found = try await DatabaseManager.shared.findUser(phoneNumber: phoneNumber)
             guard !found.name.isEmpty else {
-                blockingMessage = ("user not found", "there were no matches given the phone number provided.")
+                blockingMessage = ("user not found", ExplicitMode.flair("there were no matches given the phone number provided.", "nobody on here has that number.\nare you sure they gave you their real one?"))
                 return
             }
-            if ReportingManager.shared.userIsBlocked(theirUID: found.uid)
-                || ReportingManager.shared.userBlockedYou(theirUID: found.uid) {
-                blockingMessage = (
-                    "user is blocked",
-                    "either they blocked you or you blocked them.\nwe don't know, though.\nit's not really our business.\n\nsorry for any drama this may cause..."
-                )
-                return
-            }
-            user = found
+            accept(found)
         } catch {
-            blockingMessage = ("user not found", "there were no matches given the phone number provided.")
+            blockingMessage = ("user not found", ExplicitMode.flair("there were no matches given the phone number provided.", "nobody on here has that number.\nare you sure they gave you their real one?"))
         }
     }
 
@@ -351,7 +493,7 @@ final class FriendVerifyModel {
               let name = UserDefaults.standard.string(forKey: "name"),
               let profileImageURL = UserDefaults.standard.string(forKey: "profileImageURL")
         else {
-            return ("error adding friend", "don't worry.\nwe don't know what happened either.")
+            return ("error adding friend", ExplicitMode.flair("don't worry.\nwe don't know what happened either.", "don't worry.\nwe have no fucking clue what happened either."))
         }
 
         guard !LocalCacheManager.shared.isCachedFriend(uid: user.uid) else {
@@ -374,9 +516,24 @@ final class FriendVerifyModel {
 }
 
 struct FriendVerifyView: View {
-    let phoneNumber: String
+    let lookup: FriendVerifyModel.Lookup
     /// Called once a request has been sent, to unwind to the friends list.
     var onFinished: () -> Void = {}
+
+    init(phoneNumber: String, onFinished: @escaping () -> Void = {}) {
+        self.lookup = .phone(phoneNumber)
+        self.onFinished = onFinished
+    }
+
+    init(handle: String, onFinished: @escaping () -> Void = {}) {
+        self.lookup = .handle(handle)
+        self.onFinished = onFinished
+    }
+
+    init(uid: String, onFinished: @escaping () -> Void = {}) {
+        self.lookup = .uid(uid)
+        self.onFinished = onFinished
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var model = FriendVerifyModel()
@@ -406,25 +563,25 @@ struct FriendVerifyView: View {
                 }
             }
         }
-        .task { await model.search(phoneNumber: phoneNumber) }
+        .task { await model.search(lookup) }
         .onChange(of: model.blockingMessage?.title) { _, _ in
             if let blocking = model.blockingMessage {
                 alert = blocking
                 showAlert = true
             }
         }
-        // Restores the blue for everything above it, so only the alert below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert(alert?.title ?? "", isPresented: $showAlert) {
-            Button("okay") {
-                // Every alert on this screen ends the flow one way or another.
-                if model.blockingMessage != nil { dismiss() } else { onFinished() }
-            }
-        } message: {
-            Text(alert?.message ?? "")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            alert?.title ?? "",
+            isPresented: $showAlert,
+            message: alert?.message,
+            actions: [
+                WTMAlertAction("okay", style: .primary) {
+                    // Every alert on this screen ends the flow one way or another.
+                    if model.blockingMessage != nil { dismiss() } else { onFinished() }
+                }
+            ]
+        )
     }
 
     private func addFriend() {
@@ -493,15 +650,13 @@ struct FriendDetailView: View {
                 }
             }
         .task { await load() }
-        // Restores the blue for everything above it, so only the alert below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert(alert?.title ?? "", isPresented: $showAlert) {
-            Button("rude, but okay") { dismiss() }
-        } message: {
-            Text(alert?.message ?? "")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            alert?.title ?? "",
+            isPresented: $showAlert,
+            message: alert?.message,
+            actions: [WTMAlertAction(ExplicitMode.flair("rude, but okay", "ouch. fair, though."), style: .primary) { dismiss() }]
+        )
     }
 
     @ViewBuilder
@@ -531,6 +686,11 @@ struct FriendDetailView: View {
     /// the stars for what they mean.
     private func facts(about user: User) -> some View {
         VStack(spacing: 0) {
+            if let handle = user.handle {
+                factRow(icon: "at", text: Handles.display(handle))
+                Divider().padding(.leading, 54)
+            }
+
             factRow(icon: "phone", text: user.phoneNumber)
 
             if !user.joinedTime.isEmpty {
@@ -580,12 +740,12 @@ struct FriendDetailView: View {
         do {
             let found = try await DatabaseManager.shared.downloadUser(uid: uid)
             guard !found.name.isEmpty else {
-                fail("friend not found", "we appear to be stuck inside a white void where your friends don't exist.\n\nor maybe it's just real life?")
+                fail("friend not found", ExplicitMode.flair("we appear to be stuck inside a white void where your friends don't exist.\n\nor maybe it's just real life?", "we appear to be stuck inside a white void where your friends don't exist.\n\nyou'd think you'd be used to that by now."))
                 return
             }
             user = found
         } catch {
-            fail("friend not found", "we appear to be stuck inside a white void where your friends don't exist.\n\nor maybe it's just real life?")
+            fail("friend not found", ExplicitMode.flair("we appear to be stuck inside a white void where your friends don't exist.\n\nor maybe it's just real life?", "we appear to be stuck inside a white void where your friends don't exist.\n\nyou'd think you'd be used to that by now."))
         }
     }
 
@@ -617,12 +777,7 @@ private struct FriendProfileHeader: View {
         banner
             .overlay(alignment: .bottomLeading) { caption }
             .tint(.wtmDarkBlue)
-            .alert("gold stars", isPresented: $showTipExplainer) {
-                Button("okay", role: .cancel) {}
-            } message: {
-                Text(tipExplanation)
-            }
-            .plainDialogButtons()
+            .wtmAlert("gold stars", isPresented: $showTipExplainer, message: tipExplanation)
     }
 
     /// What the stars mean, in as many words as the person has stars.
@@ -696,7 +851,9 @@ private struct FriendProfileHeader: View {
             }
 
             if let status = Status(loaded: user.status) {
-                StatusPill(status: status, substatus: user.substatus)
+                ExplicitGate(text: user.substatus) { shown in
+                    StatusPill(status: status, substatus: shown)
+                }
             }
         }
         .padding(.horizontal, WTMLayout.sideMargin)
@@ -746,6 +903,9 @@ private struct PersonDetailLayout<Footer: View>: View {
     /// carry it, and a bare "joined" with nothing after it reads as a bug.
     private func details(for user: User) -> [String] {
         var lines = [user.phoneNumber]
+        if let handle = user.handle {
+            lines.insert(Handles.display(handle), at: 0)
+        }
         if !user.joinedTime.isEmpty {
             lines.append("joined \(user.joinedTime.lowercased())")
         }
@@ -755,4 +915,5 @@ private struct PersonDetailLayout<Footer: View>: View {
 
 #Preview {
     FriendsTabView()
+        .environment(DeepLinkRouter.shared)
 }

@@ -17,6 +17,21 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "bored requests",
+      "fieldPath": "`Expires At`",
+      "ttl": true,
+      "indexes": [
+        {
+          "order": "ASCENDING",
+          "queryScope": "COLLECTION"
+        },
+        {
+          "order": "DESCENDING",
+          "queryScope": "COLLECTION"
+        }
+      ]
+    },
+    {
       "collectionGroup": "friends",
       "fieldPath": "`User Identifier`",
       "ttl": false,

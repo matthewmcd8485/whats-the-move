@@ -15,6 +15,7 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
     case available
     case busy
     case doNotDisturb
+    case custom
 
     var id: String { rawValue }
 
@@ -25,6 +26,7 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
         case .available: .available
         case .busy: .busy
         case .doNotDisturb: .doNotDisturb
+        case .custom: .custom
         }
     }
 
@@ -34,20 +36,31 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
         case .available: "available"
         case .busy: "busy"
         case .doNotDisturb: "stfu!"
+        case .custom: "custom"
         }
     }
 
     var iconName: String {
-        status?.iconName ?? "person.2"
+        status?.compactIconName ?? "person.2"
     }
 
-    /// What to say when nothing matches.
-    var emptyMessage: String {
-        switch self {
+    /// What to say when nothing matches. Saltier with explicit mode on.
+    func emptyMessage(explicit: Bool) -> String {
+        if explicit {
+            return switch self {
+            case .all: "you don't have any friends.\n\nwe're not surprised, but we are disappointed."
+            case .available: "none of your friends are available. or they saw it was you."
+            case .busy: "all of your friends have better shit to do. which, fair."
+            case .doNotDisturb: "nobody is telling you to fuck off right now.\n\ncherish this."
+            case .custom: "none of your friends are feeling creative right now. you really know how to pick 'em."
+            }
+        }
+        return switch self {
         case .all: "you don't have any friends.\n\nthat's embarrassing."
         case .available: "none of your friends are available right now."
         case .busy: "all of your friends have better things to do."
         case .doNotDisturb: "nobody is telling you to go away right now.\n\nenjoy it."
+        case .custom: "none of your friends are feeling creative right now."
         }
     }
 }
@@ -109,6 +122,7 @@ final class MyFriendsViewModel {
 }
 
 struct MyFriendsView: View {
+    @Environment(\.explicitMode) private var explicit
     var onSelectFriend: (User) -> Void = { _ in }
     var onTapRequests: () -> Void = {}
     var onTapAddFriends: () -> Void = {}
@@ -181,29 +195,20 @@ struct MyFriendsView: View {
                 .accessibilityLabel("add friends")
             }
         }
-        // Restores the blue for everything above it, so only the dialogs below
-        // pick up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .confirmationDialog(
-            "remove friend",
-            isPresented: Binding(
-                get: { friendPendingRemoval != nil },
-                set: { if !$0 { friendPendingRemoval = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: friendPendingRemoval
-        ) { friend in
-            Button("remove", role: .destructive) { remove(friend) }
-            Button("oops, cancel", role: .cancel) {}
-        } message: { friend in
-            Text("remove \(friend.name.lowercased()) as a friend?\n\nany groups you're both in will NOT be deleted.\n\nyou'll have to add each other again.")
+        .wtmAlert("remove friend", item: $friendPendingRemoval) { friend in
+            "remove \(friend.name.lowercased()) as a friend?\n\nany groups you're both in will NOT be deleted.\n\nyou'll have to add each other again."
+        } actions: { friend in
+            [
+                WTMAlertAction("remove", style: .destructivePrimary) { remove(friend) },
+                WTMAlertAction("oops, cancel")
+            ]
         }
-        .alert("couldn't remove friend", isPresented: $showRemovalFailure) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text("something went wrong. please try again.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "couldn't remove friend",
+            isPresented: $showRemovalFailure,
+            message: "something went wrong. please try again."
+        )
     }
 
     private func remove(_ friend: User) {
@@ -218,7 +223,7 @@ struct MyFriendsView: View {
         if viewModel.isLoading && viewModel.friends.isEmpty {
             CenteredMessage(text: "loading...")
         } else if visibleFriends.isEmpty {
-            CenteredMessage(text: statusFilter.emptyMessage, font: .wtmSubtitle)
+            CenteredMessage(text: statusFilter.emptyMessage(explicit: explicit), font: .wtmSubtitle)
         } else {
             List {
                 ForEach(sections) { section in

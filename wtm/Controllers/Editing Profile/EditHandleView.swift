@@ -2,7 +2,7 @@
 //  EditHandleView.swift
 //  wtm?
 //
-//  Picking, changing or dropping your "@handle".
+//  Picking, changing or dropping your handle.
 //
 //  Checks as you type: the format and the blocked list locally, then whether
 //  anyone holds it with a read of `handles/{handle}`. None of that is the final
@@ -34,9 +34,11 @@ final class EditHandleModel {
     /// What the account holds now.
     private(set) var current: String?
 
-    init() {
-        current = Handles.mine
-        draft = Handles.mine ?? ""
+    /// `current` is nil during onboarding, where there's no account to
+    /// hold one yet.
+    init(current: String? = Handles.mine) {
+        self.current = current
+        draft = current ?? ""
     }
 
     var normalized: String { Handles.normalize(draft) }
@@ -54,7 +56,9 @@ final class EditHandleModel {
         } else if handle == current {
             availability = .unchanged
         } else if let problem = Handles.problem(with: handle) {
-            availability = .unavailable(problem)
+            // Every handle is too short on its way to being long enough, so
+            // that one waits for a save instead of greeting the first letter.
+            availability = problem == .tooShort ? .idle : .unavailable(problem)
         } else {
             availability = .checking
         }
@@ -91,6 +95,7 @@ final class EditHandleModel {
         do {
             let held = try await DatabaseManager.shared.setHandle(handle)
             Handles.mine = held
+            Handles.promptHandled = true
             current = held
             draft = held ?? ""
             availability = held == nil ? .idle : .unchanged
@@ -116,7 +121,6 @@ struct EditHandleView: View {
     @State private var confirmRemove = false
     @State private var failure: String?
     @State private var showFailure = false
-    @FocusState private var fieldFocused: Bool
 
     var body: some View {
         ScreenScaffold(
@@ -124,8 +128,9 @@ struct EditHandleView: View {
             subtitle: "how people find you without your number. \(Handles.minLength) to \(Handles.maxLength) letters, numbers, periods, dashes or underscores. keep it clean, it's public."
         ) {
             VStack(spacing: 16) {
-                field
-                statusLine
+                HandleField(model: model, autofocus: model.current == nil) {
+                    if model.canSave { save() }
+                }
 
                 PrimaryActionButton(
                     title: model.isSaving ? "saving..." : (model.current == nil ? "claim it" : "save"),
@@ -148,16 +153,6 @@ struct EditHandleView: View {
         }
         .contentShape(.rect)
         .onTapGesture(perform: dismissKeyboard)
-        .onAppear { fieldFocused = model.current == nil }
-        .onChange(of: model.normalized, initial: true) { _, _ in model.checkLocally() }
-        // Restarted on every keystroke, so the lookup only goes out once
-        // typing pauses.
-        .task(id: model.normalized) {
-            guard model.availability == .checking else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            await model.checkServer()
-        }
         .tint(.wtmDarkBlue)
         .wtmAlert(
             "drop your handle?",
@@ -169,52 +164,6 @@ struct EditHandleView: View {
             ]
         )
         .wtmAlert("couldn't save handle", isPresented: $showFailure, message: failure)
-    }
-
-    private var field: some View {
-        HStack(spacing: 2) {
-            Text(verbatim: "@")
-                .foregroundStyle(Color.wtmSecondaryLabel)
-                .accessibilityHidden(true)
-            TextField("joe-mama", text: $model.draft)
-                .multilineTextAlignment(.leading)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .keyboardType(.asciiCapable)
-                .textContentType(.username)
-                .submitLabel(.done)
-                .focused($fieldFocused)
-                .onSubmit { if model.canSave { save() } }
-                .accessibilityLabel("handle")
-        }
-        .onboardingField()
-    }
-
-    /// One line under the field saying whether the handle can be had.
-    @ViewBuilder
-    private var statusLine: some View {
-        let (icon, text, color): (String?, String, Color) = switch model.availability {
-        case .idle: (nil, " ", .clear)
-        case .checking: ("ellipsis", "checking...", .wtmSecondaryLabel)
-        case .available: ("checkmark.circle.fill", "\(Handles.display(model.normalized)) is all yours.", .wtmDarkGreen)
-        case .unchanged: ("person.crop.circle.badge.checkmark", "that's you already.", .wtmSecondaryLabel)
-        case .unavailable(let problem): ("xmark.circle.fill", problem.message, .wtmDarkRed)
-        }
-
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let icon {
-                Image(systemName: icon)
-                    .symbolRenderingMode(.hierarchical)
-            }
-            Text(text)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(.wtmRegular(15, relativeTo: .subheadline))
-        .foregroundStyle(color)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 22)
-        .animation(.easeInOut(duration: 0.2), value: model.availability)
-        .accessibilityElement(children: .combine)
     }
 
     private func save() {
@@ -238,6 +187,90 @@ struct EditHandleView: View {
                 onSaved()
             }
         }
+    }
+}
+
+// MARK: - Field
+
+/// The "@" box and the line under it saying whether the handle can be had.
+/// Shared by this screen and the onboarding step, so both check the same way.
+struct HandleField: View {
+    @Bindable var model: EditHandleModel
+    /// Centred to sit in onboarding, rather than leading like the edit screen.
+    var centered = false
+    var autofocus = false
+    var onSubmit: () -> Void = {}
+
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 16) {
+            field
+            statusLine
+        }
+        .onAppear { fieldFocused = autofocus }
+        .onChange(of: model.normalized, initial: true) { _, _ in model.checkLocally() }
+        // Restarted on every keystroke, so the lookup only goes out once
+        // typing pauses.
+        .task(id: model.normalized) {
+            guard model.availability == .checking else { return }
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            await model.checkServer()
+        }
+    }
+
+    private var field: some View {
+        HStack(spacing: 2) {
+            Text(verbatim: "@")
+                .foregroundStyle(Color.wtmSecondaryLabel)
+                .accessibilityHidden(true)
+            TextField("joe-mama", text: $model.draft)
+                .multilineTextAlignment(.leading)
+                // Centred, the field hugs what's typed so the "@" stays
+                // beside it instead of out at the left edge.
+                .fixedSize(horizontal: centered, vertical: false)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.asciiCapable)
+                .textContentType(.username)
+                .submitLabel(.done)
+                .focused($fieldFocused)
+                .onSubmit(onSubmit)
+                .accessibilityLabel("handle")
+        }
+        .frame(maxWidth: .infinity)
+        .onboardingField()
+    }
+
+    /// One line under the field saying whether the handle can be had.
+    private var statusParts: (icon: String?, text: String, color: Color) {
+        switch model.availability {
+        case .idle: (nil, " ", .clear)
+        case .checking: ("ellipsis", "checking...", .wtmSecondaryLabel)
+        case .available: ("checkmark.circle.fill", "\(Handles.display(model.normalized)) is all yours.", .wtmDarkGreen)
+        case .unchanged: ("person.crop.circle.badge.checkmark", "that's you already.", .wtmSecondaryLabel)
+        case .unavailable(let problem): ("xmark.circle.fill", problem.message, .wtmDarkRed)
+        }
+    }
+
+    private var statusLine: some View {
+        let (icon, text, color) = statusParts
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            if let icon {
+                Image(systemName: icon)
+                    .symbolRenderingMode(.hierarchical)
+            }
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.wtmRegular(15, relativeTo: .subheadline))
+        .foregroundStyle(color)
+        .multilineTextAlignment(centered ? .center : .leading)
+        .frame(maxWidth: .infinity, alignment: centered ? .center : .leading)
+        .frame(minHeight: 22)
+        .animation(.easeInOut(duration: 0.2), value: model.availability)
+        .accessibilityElement(children: .combine)
     }
 }
 

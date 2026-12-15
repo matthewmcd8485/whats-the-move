@@ -5,11 +5,34 @@
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
+  "hosting": {
+    "public": "public",
+    "ignore": ["firebase.json", "**/node_modules/**"],
+    "headers": [
+      {
+        "source": "/.well-known/apple-app-site-association",
+        "headers": [{ "key": "Content-Type", "value": "application/json" }]
+      }
+    ],
+    "redirects": [
+      {
+        "source": "/",
+        "destination": "https://apps.apple.com/app/id1574130925",
+        "type": 302
+      }
+    ],
+    "rewrites": [
+      { "source": "/u/**", "destination": "/u.html" }
+    ]
+  },
   "functions": [
     {
       "source": "functions",
       "codebase": "default",
       "disallowLegacyRuntimeConfig": true,
+      "predeploy": [
+        "cp \"wtm/Blocked Words List.txt\" functions/blocked-words.txt"
+      ],
       "ignore": [
         "node_modules",
         ".git",

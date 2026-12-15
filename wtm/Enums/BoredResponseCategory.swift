@@ -33,11 +33,22 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
     var iconName: String {
         switch self {
         case .available: "checkmark.circle"
-        case .busy: "exclamationmark.circle"
-        case .notAvailable: "nosign"
+        case .busy: "questionmark.circle"
+        case .notAvailable: "xmark.circle"
         // Not a traffic light, because it isn't one: this reply never picked a
         // colour, so it gets its own.
-        case .uncategorized: "text.bubble"
+        case .uncategorized: "pencil.circle"
+        }
+    }
+
+    /// The bare glyph without its ring, for menus, alert buttons and other
+    /// small labels where the circle just shrinks the mark inside it.
+    var compactIconName: String {
+        switch self {
+        case .available: "checkmark"
+        case .busy: "questionmark"
+        case .notAvailable: "xmark"
+        case .uncategorized: "pencil"
         }
     }
 
@@ -66,7 +77,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "free"
         case .busy: "maybe"
         case .notAvailable: "nope"
-        case .uncategorized: "no category"
+        case .uncategorized: "custom"
         }
     }
 
@@ -76,7 +87,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "you are available"
         case .busy: "you are busy"
         case .notAvailable: "you are not available"
-        case .uncategorized: "no category"
+        case .uncategorized: "custom response"
         }
     }
 
@@ -98,22 +109,64 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available:
             [
                 "lmk what time", "sounds good", "i'll be there!", "i'll drive",
-                "on my way!", "ok!", "so excited!", "can't wait to see you all", "joe"
+                "on my way!", "ok!", "so excited!", "can't wait to see you all", "sounds fun",
+                "i was literally about to text you", "cancelling my other plans for this",
+                "finally, someone remembered i exist", "joe"
             ]
         case .busy:
             [
                 "already have plans", "maybe later?", "tomorrow would work better",
                 "don't know what's happening", "maybe when i get off work",
-                "gotta ask my parents", "won't have a car today", "ask me again in an hour", "joe"
+                "gotta ask my parents", "won't have a car today", "ask me again in an hour",
+                "depends who else is going", "if i can get out of bed",
+                "my couch and i are in a committed relationship", "joe"
             ]
         case .notAvailable:
             [
                 "already have plans today", "i'm not in town", "i don't like you",
                 "i'm not free today", "call me when i care", "leave me alone",
-                "at work all day", "got dragged into some other stuff", "joe"
+                "at work all day", "got dragged into some other stuff",
+                "already with people i actually care about", "get out of my face",
+                "hearing from you ruined my day", "i'm washing my hair",
+                "pretending i didn't see this", "joe"
             ]
         case .uncategorized:
             []
         }
+    }
+
+    /// Extra canned messages offered only with explicit mode on. Every one
+    /// has to trip `ProfanityManager`, so they're hidden from anyone who has
+    /// explicit mode off.
+    var explicitPresetMessages: [String] {
+        switch self {
+        case .available:
+            [
+                "hell yeah", "abso-fucking-lutely", "fuck yes", "get your ass over here",
+                "damn right i'm in", "say less, bitch", "let's get shitfaced"
+            ]
+        case .busy:
+            [
+                "hell if i know", "shit, maybe?", "ask me when i give a damn",
+                "too damn busy", "my schedule is fucked", "this is some bullshit timing"
+            ]
+        case .notAvailable:
+            [
+                "hell no", "fuck you", "get your ass out of my dms", "pissing me off",
+                "up yours", "not a chance in hell", "eat shit", "fuck off, i'm busy"
+            ]
+        case .uncategorized:
+            []
+        }
+    }
+
+    /// The canned messages to offer right now: the explicit ones join in with
+    /// explicit mode on, ahead of the "joe" that always closes the list.
+    var offeredMessages: [String] {
+        guard ExplicitMode.isOn else { return presetMessages }
+        var messages = presetMessages
+        let insertAt = messages.last == "joe" ? messages.count - 1 : messages.count
+        messages.insert(contentsOf: explicitPresetMessages, at: insertAt)
+        return messages
     }
 }

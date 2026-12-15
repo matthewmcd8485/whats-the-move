@@ -97,7 +97,7 @@ struct SwooshView: View {
             try? await Task.sleep(nanoseconds: 7_000_000_000)
             guard !sent, !didReportFailure else { return }
             didTimeOut = true
-            fail(title: "error sending notifications", message: "check your internet connection and try again.")
+            fail(title: "error sending notifications", message: ExplicitMode.flair("check your internet connection and try again.", "your internet is giving dial-up. fix it and try again."))
         }
 
         Task {
@@ -127,7 +127,7 @@ struct SwooshView: View {
             imageURL = try await StaticImageURLCache.shared.url(imageName: mood.rawValue, collection: "mood images")
         } catch {
             print("error retrieving image URL: \(error)")
-            fail(title: "couldn't send", message: "there was a problem sending your bored request. please try again.")
+            fail(title: "couldn't send", message: ExplicitMode.flair("there was a problem sending your bored request. please try again.", "your bored request shit the bed. try again."))
             return
         }
 
@@ -196,7 +196,7 @@ struct SwooshView: View {
         // what "sent" means.
         guard didCreateRequest else {
             print("no bored requests were created")
-            fail(title: "couldn't send", message: "there was a problem sending your bored request. please try again.")
+            fail(title: "couldn't send", message: ExplicitMode.flair("there was a problem sending your bored request. please try again.", "your bored request shit the bed. try again."))
             return
         }
 
@@ -213,7 +213,7 @@ struct SwooshView: View {
     private func finishUp() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             titleText = "done!"
-            subtitleText = "your boredom might be cured"
+            subtitleText = ExplicitMode.flair("your boredom might be cured", "your boredom might be cured. no promises, your friends kind of suck.")
             // The transition needs an animation in scope to run; the draw-on
             // effect supplies its own stroke timing within it.
             withAnimation { didFinish = true }

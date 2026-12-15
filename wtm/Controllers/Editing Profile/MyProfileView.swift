@@ -32,6 +32,8 @@ final class MyProfileModel {
     var profileImage: UIImage?
     /// Trips to the tip jar, drawn as stars on the card.
     var tips = 0
+    /// Your handle, without the "@". Nil until you pick one.
+    var handle: String?
 
     /// Set when saving a new name fails, so the view can show an alert.
     var saveError: String?
@@ -60,6 +62,7 @@ final class MyProfileModel {
         // Mirrored out of the user document on launch, and bumped locally the
         // moment a tip goes through, so the star doesn't wait for a sync.
         tips = ProfileSyncManager.localTipCount
+        handle = Handles.mine
 
         let raw = defaults.string(forKey: "status") ?? Status.available.rawValue
         // Anything unrecognised is treated as do-not-disturb, matching the old
@@ -97,20 +100,20 @@ final class MyProfileModel {
 
         guard !trimmed.isEmpty else { return }
         guard trimmed.count <= 16 else {
-            throw ProfileError("name is too long", "read the directions, dude.\nwe aren't trying to write a shakespeare play here.")
+            throw ProfileError("name is too long", ExplicitMode.flair("read the directions, dude.\nwe aren't trying to write a shakespeare play here.", "it's a name, not your fucking memoir.\nshorten it."))
         }
         guard !ProfanityManager.shared.checkForProfanity(in: trimmed) else {
-            throw ProfileError("ok, potty mouth", "there are some less-than-ideal words used in your name. please make sure it is appropriate.")
+            throw ProfileError("ok, potty mouth", ExplicitMode.nameRejection(isGroup: false))
         }
         guard let uid = SecureStorage.uid else {
-            throw ProfileError("error updating name", "there was an error loading your profile details. please try again.")
+            throw ProfileError("error updating name", ExplicitMode.flair("there was an error loading your profile details. please try again.", "your profile won't load. honestly, same. try again."))
         }
 
         do {
             try await DatabaseManager.shared.updateUserName(uid: uid, name: trimmed)
         } catch {
             Log.database.error("Failed to save name: \(error.localizedDescription, privacy: .public)")
-            throw ProfileError("error saving name", "something went wrong when we tried to save your new name. please try again.")
+            throw ProfileError("error saving name", ExplicitMode.flair("something went wrong when we tried to save your new name. please try again.", "your new name didn't save. maybe it's a sign. try again."))
         }
 
         UserDefaults.standard.set(trimmed, forKey: "name")
@@ -136,6 +139,7 @@ struct MyProfileView: View {
     var onOpenSettings: () -> Void = {}
     var onEditStatus: () -> Void = {}
     var onEditPicture: () -> Void = {}
+    var onEditHandle: () -> Void = {}
 
     @State private var model = MyProfileModel()
     @State private var isEditingName = false
@@ -158,6 +162,28 @@ struct MyProfileView: View {
         .ignoresSafeArea(edges: .top)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
+            if let uid = SecureStorage.uid, let link = ProfileLink.url(forUID: uid) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(
+                        item: link,
+                        subject: Text("add me on wtm?"),
+                        message: Text(shareMessage),
+                        preview: SharePreview(
+                            model.name.isEmpty ? "add me on wtm?" : "add \(model.name.lowercased()) on wtm?",
+                            image: model.profileImage.map { Image(uiImage: $0) } ?? Self.appIcon
+                        )
+                    ) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .plainToolbarSymbol()
+                    .accessibilityLabel("share your profile")
+                }
+
+                // Splits the bar into two glass groups, so sharing doesn't
+                // read as part of settings.
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: onOpenSettings) {
                     Image(systemName: "gear")
@@ -168,25 +194,34 @@ struct MyProfileView: View {
         }
         .onAppear { model.reload() }
         .task { await model.loadProfileImage() }
-        // Restores the blue for everything above it, so only the alerts below
-        // pick up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("change your name", isPresented: $isEditingName) {
-            TextField("ex. joe schmoe", text: $draftName)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            Button("cancel", role: .cancel) {}
-            Button("save") { saveName() }
-        } message: {
-            Text("16 characters max.\nremember to keep it PG, please.")
-        }
-        .alert(errorTitle, isPresented: $showError) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text(model.saveError ?? "")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "change your name",
+            isPresented: $isEditingName,
+            message: "16 characters max.\nremember to keep it PG, please.",
+            textField: WTMAlertTextField("ex. joe schmoe", text: $draftName),
+            actions: [
+                WTMAlertAction("save", style: .primary) { saveName() },
+                WTMAlertAction("cancel")
+            ]
+        )
+        .wtmAlert(errorTitle, isPresented: $showError, message: model.saveError)
     }
+
+    /// Goes out alongside the link, in your voice rather than the app's.
+    private var shareMessage: String {
+        ExplicitMode.flair(
+            "add me on wtm? so we can stop saying \"we should hang out\" and actually do it.",
+            "add me on wtm? so we can stop saying \"we should hang out\" like a couple of liars."
+        )
+    }
+
+    /// The app icon, for the share sheet's preview when you have no picture.
+    ///
+    /// A full-size copy kept as an ordinary image: the app icon set itself
+    /// can't be loaded by name, and the only compiled icon the bundle exposes
+    /// is 60pt, which the sheet shrinks into the middle of a white tile.
+    private static let appIcon = Image("AppIcon-Marketing")
 
     // MARK: Header
 
@@ -251,6 +286,17 @@ struct MyProfileView: View {
                 .minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
 
+            // Tappable either way: your handle takes you to change it, and
+            // its absence is the nudge to pick one.
+            Button(action: onEditHandle) {
+                Text(model.handle.map(Handles.display) ?? "+ pick a handle")
+                    .font(.wtmRegular(17, relativeTo: .body))
+                    .foregroundStyle(.white.opacity(model.handle == nil ? 0.7 : 0.9))
+                    .lineLimit(1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.handle.map { "handle \(Handles.display($0)). edit handle" } ?? "pick a handle")
+
             TipStarsView(count: model.tips, size: 17)
 
             Text("joined \(model.joined.lowercased())")
@@ -296,6 +342,7 @@ struct MyProfileView: View {
                 draftName = ""
                 isEditingName = true
             }
+            tile(icon: "at", title: "edit handle", action: onEditHandle)
         }
     }
 

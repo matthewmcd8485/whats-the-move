@@ -77,6 +77,9 @@
 		C9CD504B2FD61CEB003DE6A4 /* LocalCacheManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CD504A2FD61CEB003DE6A4 /* LocalCacheManager.swift */; };
 		C9CD504D2FD61E6B003DE6A4 /* MyFriendsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CD504C2FD61E6B003DE6A4 /* MyFriendsView.swift */; };
 		C9CD504F2FD61E96003DE6A4 /* FriendGroupsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CD504E2FD61E96003DE6A4 /* FriendGroupsView.swift */; };
+		C9CED49E30D0DAA000F1274E /* WTMAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CED49D30D0DAA000F1274E /* WTMAlert.swift */; };
+		C9CED4A230D0F2F400F1274E /* Handles.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CED4A130D0F2F400F1274E /* Handles.swift */; };
+		C9CED4A430D0F34500F1274E /* EditHandleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CED4A330D0F34500F1274E /* EditHandleView.swift */; };
 		C9F43EF82FD3245D004B1F1C /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = C9F43ECF2FD3245D004B1F1C /* GoogleService-Info.plist */; };
 		C9F43FC22FD3245D004B1F1C /* SuperBasic-Thin.otf in Resources */ = {isa = PBXBuildFile; fileRef = C9F417512FD3245D004B1F1C /* SuperBasic-Thin.otf */; };
 		C9F43FFA2FD3245D004B1F1C /* SuperBasic-Bold.otf in Resources */ = {isa = PBXBuildFile; fileRef = C9F4174F2FD3245D004B1F1C /* SuperBasic-Bold.otf */; };
@@ -226,6 +229,11 @@
 		C9CD504A2FD61CEB003DE6A4 /* LocalCacheManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCacheManager.swift; sourceTree = "<group>"; };
 		C9CD504C2FD61E6B003DE6A4 /* MyFriendsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyFriendsView.swift; sourceTree = "<group>"; };
 		C9CD504E2FD61E96003DE6A4 /* FriendGroupsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FriendGroupsView.swift; sourceTree = "<group>"; };
+		C9CED49D30D0DAA000F1274E /* WTMAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WTMAlert.swift; sourceTree = "<group>"; };
+		C9CED4A130D0F2F400F1274E /* Handles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Handles.swift; sourceTree = "<group>"; };
+		C9CED4A330D0F34500F1274E /* EditHandleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditHandleView.swift; sourceTree = "<group>"; };
+		C9CED4A530D0FA2C00F1274E /* WTM Notification Content Extension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "WTM Notification Content Extension.entitlements"; sourceTree = "<group>"; };
+		C9CED4A630D0FD5600F1274E /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 		C9F417392FD3245D004B1F1C /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		C9F4173C2FD3245D004B1F1C /* ContactsFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsFilter.swift; sourceTree = "<group>"; };
 		C9F4173D2FD3245D004B1F1C /* DatabaseError.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseError.swift; sourceTree = "<group>"; };
@@ -343,6 +351,7 @@
 				C975E24D3058EEB1002C84A8 /* DesignTokens.swift */,
 				C975E24F3058EEB5002C84A8 /* SharedViews.swift */,
 				C95AB34D305E32BE00B3865D /* ProfileHero.swift */,
+				C9CED49D30D0DAA000F1274E /* WTMAlert.swift */,
 			);
 			path = Design;
 			sourceTree = "<group>";
@@ -350,6 +359,7 @@
 		C9760B0F2663F646009F66DA = {
 			isa = PBXGroup;
 			children = (
+				C9CED4A630D0FD5600F1274E /* Version.xcconfig */,
 				C9F43ED22FD3245D004B1F1C /* wtm */,
 				C9CD50402FD4D4D4003DE6A4 /* Settings.bundle */,
 				C9F44E792FD32485004B1F1C /* wtmTests */,
@@ -385,6 +395,7 @@
 		C988D529268FD79A00CAEA8E /* WTM Notification Content Extension */ = {
 			isa = PBXGroup;
 			children = (
+				C9CED4A530D0FA2C00F1274E /* WTM Notification Content Extension.entitlements */,
 				C988D52A268FD79A00CAEA8E /* NotificationViewController.swift */,
 				C988D52F268FD79A00CAEA8E /* Info.plist */,
 			);
@@ -411,6 +422,7 @@
 				C975E25B3058EECE002C84A8 /* MyProfileView.swift */,
 				C975E25D3058EED3002C84A8 /* ProfileTabView.swift */,
 				C975E25F3058EED7002C84A8 /* PictureEditView.swift */,
+				C9CED4A330D0F34500F1274E /* EditHandleView.swift */,
 			);
 			path = "Editing Profile";
 			sourceTree = "<group>";
@@ -554,6 +566,7 @@
 				C9CD50292FD38B0A003DE6A4 /* FirestoreKeys.swift */,
 				C9CD502D2FD393A2003DE6A4 /* Log.swift */,
 				C95AB35130607E9200B3865D /* PhoneNumbers.swift */,
+				C9CED4A130D0F2F400F1274E /* Handles.swift */,
 			);
 			path = Miscellaneous;
 			sourceTree = "<group>";
@@ -765,7 +778,7 @@
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
 				LastSwiftUpdateCheck = 1250;
-				LastUpgradeCheck = 2650;
+				LastUpgradeCheck = 2730;
 				TargetAttributes = {
 					C9760B172663F646009F66DA = {
 						CreatedOnToolsVersion = 12.5;
@@ -922,6 +935,7 @@
 				C9F4439F2FD3245D004B1F1C /* StorageManager.swift in Sources */,
 				C9F443A42FD3245D004B1F1C /* DatabaseManager.swift in Sources */,
 				C9F443D42FD3245D004B1F1C /* FriendRequest.swift in Sources */,
+				C9CED49E30D0DAA000F1274E /* WTMAlert.swift in Sources */,
 				C9F443DE2FD3245D004B1F1C /* String.swift in Sources */,
 				C9F445092FD3245D004B1F1C /* UIImageView.swift in Sources */,
 				C975E2503058EEB5002C84A8 /* SharedViews.swift in Sources */,
@@ -953,6 +967,7 @@
 				C94B40BE305ABE0F0054E34F /* BoredRequestDuration.swift in Sources */,
 				C9CD50452FD4FE7F003DE6A4 /* FriendSelectionView.swift in Sources */,
 				C95AB34C305E2C8200B3865D /* ProfileSyncManager.swift in Sources */,
+				C9CED4A430D0F34500F1274E /* EditHandleView.swift in Sources */,
 				C9CD504F2FD61E96003DE6A4 /* FriendGroupsView.swift in Sources */,
 				C975E25A3058EECA002C84A8 /* OnboardingSteps.swift in Sources */,
 				C975E25C3058EECE002C84A8 /* MyProfileView.swift in Sources */,
@@ -979,6 +994,7 @@
 				C9F44CA22FD3245D004B1F1C /* ProfanityManager.swift in Sources */,
 				C975E2583058EEC6002C84A8 /* OnboardingFlowView.swift in Sources */,
 				C91DE9663059F6A60084EA09 /* PushManager.swift in Sources */,
+				C9CED4A230D0F2F400F1274E /* Handles.swift in Sources */,
 				C91DE9643059F2EE0084EA09 /* DeepLinkRouter.swift in Sources */,
 				C9F44CE42FD3245D004B1F1C /* NotificationTitle.swift in Sources */,
 				C9F44D4E2FD3245D004B1F1C /* UserDefaults.swift in Sources */,
@@ -1046,9 +1062,11 @@
 /* Begin XCBuildConfiguration section */
 		C9760B402663F647009F66DA /* Debug configuration for PBXProject "wtm" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -1111,9 +1129,11 @@
 		};
 		C9760B412663F647009F66DA /* Release configuration for PBXProject "wtm" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED = YES;
 				CLANG_ANALYZER_NONNULL = YES;
 				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
 				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
@@ -1170,13 +1190,13 @@
 		};
 		C9760B432663F647009F66DA /* Debug configuration for PBXNativeTarget "wtm" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = "$(inherited)";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = wtm/wtm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_ASSET_PATHS = wtm/Assets.xcassets;
 				EXCLUDED_ARCHS = "";
@@ -1188,7 +1208,6 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited)";
 				LIBRARY_SEARCH_PATHS = "$(inherited)";
-				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.matthew.wtm-";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -1202,13 +1221,13 @@
 		};
 		C9760B442663F647009F66DA /* Release configuration for PBXNativeTarget "wtm" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = "$(inherited)";
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = wtm/wtm.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
 				DEVELOPMENT_ASSET_PATHS = wtm/Assets.xcassets;
 				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				GCC_NO_COMMON_BLOCKS = NO;
@@ -1218,7 +1237,6 @@
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited)";
 				LIBRARY_SEARCH_PATHS = "$(inherited)";
-				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.matthew.wtm-";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -1232,6 +1250,7 @@
 		};
 		C9760B462663F647009F66DA /* Debug configuration for PBXNativeTarget "wtmTests" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
@@ -1252,6 +1271,7 @@
 		};
 		C9760B472663F647009F66DA /* Release configuration for PBXNativeTarget "wtmTests" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
@@ -1272,6 +1292,7 @@
 		};
 		C9760B492663F647009F66DA /* Debug configuration for PBXNativeTarget "wtmUITests" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = wtmUITests/Info.plist;
@@ -1291,6 +1312,7 @@
 		};
 		C9760B4A2663F647009F66DA /* Release configuration for PBXNativeTarget "wtmUITests" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				INFOPLIST_FILE = wtmUITests/Info.plist;
@@ -1310,9 +1332,9 @@
 		};
 		C988D50F268F728400CAEA8E /* Debug configuration for PBXNativeTarget "WTM Notification Service Extension" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Service Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1320,7 +1342,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.matthew.wtm-.WTM-Notification-Service-Extension";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1335,9 +1356,9 @@
 		};
 		C988D510268F728400CAEA8E /* Release configuration for PBXNativeTarget "WTM Notification Service Extension" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Service Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1345,7 +1366,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.matthew.wtm-.WTM-Notification-Service-Extension";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1360,9 +1380,10 @@
 		};
 		C988D534268FD79A00CAEA8E /* Debug configuration for PBXNativeTarget "WTM Notification Content Extension" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "WTM Notification Content Extension/WTM Notification Content Extension.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Content Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1370,7 +1391,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.matthew.wtm-.WTM-Notification-Content-Extension";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -1385,9 +1405,10 @@
 		};
 		C988D535268FD79A00CAEA8E /* Release configuration for PBXNativeTarget "WTM Notification Content Extension" */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = C9CED4A630D0FD5600F1274E /* Version.xcconfig */;
 			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = "WTM Notification Content Extension/WTM Notification Content Extension.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 13;
 				INFOPLIST_FILE = "WTM Notification Content Extension/Info.plist";
 				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1395,7 +1416,6 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "com.matthew.wtm-.WTM-Notification-Content-Extension";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;

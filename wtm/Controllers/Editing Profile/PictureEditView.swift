@@ -43,7 +43,7 @@ final class PictureEditModel {
         guard let pickerItem else { return }
         guard let data = try? await pickerItem.loadTransferable(type: Data.self),
               let picked = UIImage(data: data) else {
-            state = .failed("we couldn't read that photo. try another one?")
+            state = .failed(ExplicitMode.flair("we couldn't read that photo. try another one?", "we couldn't open that photo. if it's a selfie, maybe that's for the best."))
             return
         }
         image = picked.squaredForAvatar()
@@ -87,7 +87,7 @@ final class PictureEditModel {
             state = .saved
         } catch {
             Log.storage.error("Error uploading profile picture: \(error.localizedDescription, privacy: .public)")
-            state = .failed("there was an error saving your new image. please try again.")
+            state = .failed(ExplicitMode.flair("there was an error saving your new image. please try again.", "your new pic didn't save. we're choosing to see that as mercy. try again."))
         }
     }
 }
@@ -95,6 +95,7 @@ final class PictureEditModel {
 // MARK: - View
 
 struct PictureEditView: View {
+    @Environment(\.explicitMode) private var explicit
     /// Called once the new image is stored, so the caller can pop.
     var onSaved: () -> Void = {}
 
@@ -104,7 +105,7 @@ struct PictureEditView: View {
     var body: some View {
         ScreenScaffold(
             title: "edit your\nprofile picture",
-            subtitle: "give us your best.\n\nlet's be real, though, your best is probably still pretty bad."
+            subtitle: (explicit ? "give us your best.\n\nwe've seen your best. no pressure, but please do better." : "give us your best.\n\nlet's be real, though, your best is probably still pretty bad.")
         ) {
             VStack(spacing: 20) {
                 PhotosPicker(selection: $pickerItem, matching: .images) {

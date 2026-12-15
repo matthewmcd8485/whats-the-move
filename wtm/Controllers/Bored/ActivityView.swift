@@ -6,6 +6,7 @@
 import SwiftUI
 
 struct ActivityView: View {
+    @Environment(\.explicitMode) private var explicit
     var onSelect: (NotificationTitle) -> Void = { _ in }
 
     private let columns = [
@@ -16,7 +17,7 @@ struct ActivityView: View {
     var body: some View {
         ScreenScaffold(
             title: "i'm bored",
-            subtitle: "what are you in the mood for?",
+            subtitle: (explicit ? "what are we doing, besides avoiding our responsibilities?" : "what are you in the mood for?"),
             scrolls: false
         ) {
             ScrollView {

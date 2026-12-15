@@ -44,7 +44,7 @@ enum Handles {
         var message: String {
             switch self {
             case .tooShort:
-                "at least \(Handles.minLength) characters. even \"@al\" managed it."
+                "\(Handles.minLength) characters minimum. even your attention span is longer than that."
             case .tooLong:
                 "\(Handles.maxLength) characters max. it's a handle, not a bio."
             case .badCharacters:
@@ -72,6 +72,27 @@ enum Handles {
             }
         }
     }
+
+    /// The handle on this device's account, mirrored from the profile by
+    /// `ProfileSyncManager` and updated when one is claimed here.
+    static var mine: String? {
+        get { UserDefaults.standard.string(forKey: defaultsKey) }
+        set { UserDefaults.standard.set(newValue, forKey: defaultsKey) }
+    }
+
+    private static let defaultsKey = "handle"
+
+    /// Whether this account has been asked to pick a handle and answered:
+    /// picked one, skipped the onboarding step, or said "not now" to the
+    /// prompt. Once true the prompt never comes back. Sign-out wipes
+    /// UserDefaults, so logging in again on this device asks afresh if the
+    /// account still has none.
+    static var promptHandled: Bool {
+        get { UserDefaults.standard.bool(forKey: promptHandledKey) }
+        set { UserDefaults.standard.set(newValue, forKey: promptHandledKey) }
+    }
+
+    private static let promptHandledKey = "handlePromptHandled"
 
     /// What was typed, the way it's stored: trimmed, without a leading "@",
     /// lowercased.
@@ -104,4 +125,12 @@ enum Handles {
         guard !ProfanityManager.shared.handleContainsProfanity(handle) else { return .explicit }
         return nil
     }
+}
+
+/// Why `DatabaseManager.setHandle` didn't go through.
+enum HandleClaimError: Error {
+    /// The server refused the handle itself.
+    case rejected(Handles.Problem)
+    /// Something else went wrong: offline, the function erroring.
+    case failed
 }

@@ -171,6 +171,7 @@ final class ImportContactsModel {
 // MARK: - View
 
 struct ImportContactsView: View {
+    @Environment(\.explicitMode) private var explicit
     var onSelect: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
@@ -180,7 +181,7 @@ struct ImportContactsView: View {
     var body: some View {
         ScreenScaffold(
             title: "add friends",
-            subtitle: "this list shows friends you do not have added yet.",
+            subtitle: (explicit ? "people you know who are on here, but you haven't added. interesting choice." : "this list shows friends you do not have added yet."),
             scrolls: false
         ) {
             Text("imported contacts")
@@ -201,15 +202,13 @@ struct ImportContactsView: View {
         .contactAccessPicker(isPresented: $showAccessPicker) { _ in
             Task { await model.load() }
         }
-        // Restores the blue for everything above it, so only the alert below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("error loading contacts", isPresented: Bindable(model).failed) {
-            Button("okay") { dismiss() }
-        } message: {
-            Text("something went wrong when loading your contacts.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "error loading contacts",
+            isPresented: Bindable(model).failed,
+            message: ExplicitMode.flair("something went wrong when loading your contacts.", "your contacts wouldn't load. maybe they're avoiding you too."),
+            actions: [WTMAlertAction("okay", style: .primary) { dismiss() }]
+        )
     }
 
     @ViewBuilder
@@ -284,9 +283,9 @@ struct ImportContactsView: View {
     /// already friends — the list is empty for opposite reasons.
     private var emptyMessage: String {
         if model.alreadyFriends > 0 {
-            return "everyone in your contacts who's on wtm is already your friend.\n\nlook at you, all sociable."
+            return (explicit ? "everyone in your contacts who's on wtm is already your friend.\n\nok, social butterfly. calm down." : "everyone in your contacts who's on wtm is already your friend.\n\nlook at you, all sociable.")
         }
-        return "we couldn't find any users in your contacts list.\n\ndon't worry, though. we won't judge you for having no friends."
+        return (explicit ? "we couldn't find anyone from your contacts on here.\n\nit's probably just your mom and the pizza place anyway." : "we couldn't find any users in your contacts list.\n\ndon't worry, though. we won't judge you for having no friends.")
     }
 }
 

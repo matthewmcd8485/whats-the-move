@@ -17,6 +17,11 @@ enum FirestoreKeys {
         static let boredRequests = "bored requests"
         static let blockedUsers = "blocked users"
         static let reportedUsers = "reported users"
+        /// One document per claimed handle, named after it, holding the uid
+        /// that owns it. Naming the document after the handle is what makes
+        /// two people unable to hold the same one. Written only by the
+        /// `setHandle` function; the app may read one by id to search.
+        static let handles = "handles"
     }
     
     enum User {
@@ -45,6 +50,13 @@ enum FirestoreKeys {
         static let fcmToken = "FCM Token"
         static let status = "Status"
         static let substatus = "Substatus"
+        /// `true` when `status` is a stand-in for a custom status.
+        ///
+        /// Builds from before custom statuses don't know the value "custom" and
+        /// would draw it as do-not-disturb, so `status` holds "busy" instead —
+        /// the nearest thing to "it's complicated" they can show — and this
+        /// flag tells newer builds to read it as custom.
+        static let customStatus = "Custom Status"
         static let profileImageURL = "Profile Image URL"
         static let joined = "Joined"
         static let explicit = "Explicit"
@@ -55,6 +67,15 @@ enum FirestoreKeys {
         /// for a star on a profile. Absent on every account that hasn't
         /// tipped, so readers default it to zero.
         static let tips = "Tips"
+        /// The account's handle, without the "@". Only the `setHandle`
+        /// function writes it; the security rules refuse it from the app, so
+        /// it can't skip the blocked-words or uniqueness checks.
+        static let handle = "Handle"
+    }
+
+    enum Handle {
+        static let userIdentifier = "User Identifier"
+        static let claimed = "Claimed"
     }
     
     enum Group {
@@ -99,6 +120,11 @@ enum FirestoreKeys {
         
         static func availabilityField(forUID uid: String) -> String { "\(uid) Availability" }
         static func substatusField(forUID uid: String) -> String { "\(uid) Substatus" }
+        /// True when the last change to this person's response was a quiet
+        /// edit (censoring it after explicit mode went off) rather than a new
+        /// answer, which tells the push fan-out to stay silent. Every real
+        /// answer writes it back to false.
+        static func quietEditField(forUID uid: String) -> String { "\(uid) Quiet Edit" }
     }
     
     enum BlockedUser {

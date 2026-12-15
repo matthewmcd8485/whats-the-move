@@ -2,7 +2,7 @@
 //  ProfileTabView.swift
 //  wtm?
 //
-//  The "myself" tab as a single SwiftUI NavigationStack.
+//  The "me" tab as a single SwiftUI NavigationStack.
 //
 //  Before this, the tab was a bar-hidden UINavigationController rooted at
 //  MyProfileViewController, and every screen in it drew its own back chevron
@@ -22,11 +22,14 @@ import SwiftUI
 
 enum ProfileRoute: Hashable {
     case settings
+    case explicitMode
     case about
     case deleteAccount
     case editStatus
     case substatus(Status)
+    case customStatus
     case editPicture
+    case editHandle
 }
 
 // MARK: - Root
@@ -40,7 +43,8 @@ struct ProfileTabView: View {
             MyProfileView(
                 onOpenSettings: { path.append(.settings) },
                 onEditStatus: { path.append(.editStatus) },
-                onEditPicture: { path.append(.editPicture) }
+                onEditPicture: { path.append(.editPicture) },
+                onEditHandle: { path.append(.editHandle) }
             )
             .navigationDestination(for: ProfileRoute.self) { route in
                 destination(for: route)
@@ -55,9 +59,12 @@ struct ProfileTabView: View {
         case .settings:
             SettingsView(
                 onAbout: { path.append(.about) },
+                onExplicitMode: { path.append(.explicitMode) },
                 onDeleteAccount: { path.append(.deleteAccount) },
                 onSignedOut: session.signOut
             )
+        case .explicitMode:
+            ExplicitModeSettingsView()
         case .about:
             AboutThisAppView()
         case .deleteAccount:
@@ -66,13 +73,21 @@ struct ProfileTabView: View {
             // The status itself isn't persisted until a substatus is chosen and
             // the write succeeds — otherwise backing out of the substatus list
             // left the local status out of step with Firestore.
-            EditStatusView(onSelect: { path.append(.substatus($0)) })
+            // The purple custom row has no canned list, so it goes straight to
+            // writing your own.
+            EditStatusView(onSelect: { status in
+                path.append(status == .custom ? .customStatus : .substatus(status))
+            })
         case .substatus(let status):
             // Saving a substatus completes the whole edit, so unwind to the
             // profile rather than stepping back one screen at a time.
             SubstatusView(status: status, onFinished: { path.removeAll() })
+        case .customStatus:
+            CustomStatusView(onFinished: { path.removeAll() })
         case .editPicture:
             PictureEditView(onSaved: { path.removeLast() })
+        case .editHandle:
+            EditHandleView(onSaved: { path.removeLast() })
         }
     }
 }

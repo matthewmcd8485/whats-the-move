@@ -95,6 +95,10 @@ final class OnboardingModel {
     var phoneNumber = ""
     var verificationCode = ""
     var name = ""
+    /// The handle picked on the handle step, normalised and checked, or nil
+    /// if it was skipped. Claimed once the account exists, since the server
+    /// attaches it to the profile document `createAccount` writes.
+    var handle: String?
 
     /// Set while a network call is in flight; drives the CTA's spinner.
     var isBusy = false
@@ -291,11 +295,27 @@ final class OnboardingModel {
         // ignore, so it would be handed to FCM as a real token.
         await PushManager.refreshRegistration(uid: uid)
 
+        await claimHandle()
+
         // Best-effort: a failed topic subscription shouldn't fail sign-up.
         do {
             try await Messaging.messaging().subscribe(toTopic: "All users")
         } catch {
             Log.push.error("onboarding — topic subscribe: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Claims the handle from the handle step. Best-effort, like the topic
+    /// subscription: someone may have taken it in the minutes since it showed
+    /// as free, and that shouldn't fail sign-up. The prompt on the home
+    /// screen asks again, because `promptHandled` stays false.
+    private func claimHandle() async {
+        guard let handle else { return }
+        do {
+            Handles.mine = try await database.setHandle(handle)
+        } catch {
+            Handles.promptHandled = false
+            Log.auth.error("onboarding — handle claim failed: \(String(describing: error), privacy: .public)")
         }
     }
 

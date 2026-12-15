@@ -109,14 +109,15 @@ extension Color {
     static let wtmSecondaryLabel = Color("secondaryLabelColors")
     static let wtmTertiaryLabel = Color("tertiaryLabelColors")
 
-    /// What a button in an alert or a confirmation dialog is drawn in.
+    /// The fill of a `wtmAlert`'s primary button.
     ///
-    /// Plain label text, which swaps with light and dark mode on its own.
-    /// Dialogs colour their buttons from the tint and the app tints everything
-    /// brand blue, so every choice in every alert — "cancel" included — read as
-    /// a link. Destructive buttons are unaffected: those are drawn red from the
-    /// button's role rather than from the tint.
-    static let wtmDialogAction = Color(uiColor: .label)
+    /// The dark blue holds up on the light alert glass; in dark mode it would
+    /// sink into the dark glass, so the pinned bright blue takes over there.
+    static let wtmDialogProminent = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(Color.wtmBrightBlue)
+            : (UIColor(named: "darkBlueOnLight") ?? .tintColor)
+    })
 
     /// The gold a tip jar star is drawn in.
     ///

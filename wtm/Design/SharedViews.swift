@@ -356,35 +356,40 @@ struct ReportUserButton: View {
     var body: some View {
         Menu {
             Button("report user", systemImage: "flag") { showReportConfirm = true }
-            Button("block user", systemImage: "hand.raised.slash") { showBlockConfirm = true }
+            Button("block user", systemImage: "hand.raised.slash", role: .destructive) { showBlockConfirm = true }
+                // The destructive role reddens the title, but the glyph inherits
+                // `plainToolbarSymbol()`'s `.tint(.primary)`, so override it here.
+                .tint(.red)
         } label: {
             Image(systemName: "ellipsis")
         }
         .plainToolbarSymbol()
         .accessibilityLabel("user options")
-        .confirmationDialog("block user", isPresented: $showBlockConfirm, titleVisibility: .visible) {
-            Button("block user", role: .destructive) { block() }
-            Button("oops, cancel", role: .cancel) {}
-        } message: {
-            Text("are you sure?\n\nany groups you are in with this person will NOT be deleted.\n\nthis action cannot be undone.")
-        }
-        .confirmationDialog("report user", isPresented: $showReportConfirm, titleVisibility: .visible) {
-            Button("report user", role: .destructive) { report() }
-            Button("oops, cancel", role: .cancel) {}
-        } message: {
-            Text("are you sure? this action cannot be undone.")
-        }
-        .alert("user blocked", isPresented: $showBlocked) {
-            Button("yeah, me too") { onFinished() }
-        } message: {
-            Text("you have successfully blocked this person.\n\nsorry they were mean to you or whatever.")
-        }
-        .alert("something went wrong", isPresented: $showFailure) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text(failureMessage ?? "")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "block user",
+            isPresented: $showBlockConfirm,
+            message: "are you sure?\n\nany groups you are in with this person will NOT be deleted.\n\nthis action cannot be undone.",
+            actions: [
+                WTMAlertAction("block user", style: .destructivePrimary) { block() },
+                WTMAlertAction("oops, cancel")
+            ]
+        )
+        .wtmAlert(
+            "report user",
+            isPresented: $showReportConfirm,
+            message: "are you sure? this action cannot be undone.",
+            actions: [
+                WTMAlertAction("report user", style: .destructivePrimary) { report() },
+                WTMAlertAction("oops, cancel")
+            ]
+        )
+        .wtmAlert(
+            "user blocked",
+            isPresented: $showBlocked,
+            message: ExplicitMode.flair("you have successfully blocked this person.\n\nsorry they were mean to you or whatever.", "you have successfully blocked this person.\n\nsorry they were a dick to you or whatever."),
+            actions: [WTMAlertAction("yeah, me too", style: .primary) { onFinished() }]
+        )
+        .wtmAlert("something went wrong", isPresented: $showFailure, message: failureMessage)
     }
 
     private func block() {
@@ -559,6 +564,8 @@ struct CompactPersonRow: View {
         if user.name == "user deleted" { return "\(name), no status available" }
         if isBlocked { return "\(name), blocked" }
         guard let status = Status(loaded: user.status) else { return "\(name), loading status" }
+        // A custom status has no fixed meaning, so read out what they wrote.
+        if status == .custom, !user.substatus.isEmpty { return "\(name), \(ProfanityManager.shared.displayText(user.substatus))" }
         return "\(name), \(status.rawValue)"
     }
 }
@@ -577,25 +584,6 @@ extension View {
     /// and those are meant to be blue.
     func plainToolbarSymbol() -> some View {
         tint(.primary)
-    }
-
-    /// Draws the buttons of every alert and confirmation dialog attached below
-    /// this point in plain label text instead of brand blue.
-    ///
-    /// Goes at the *end* of a chain of presentation modifiers, outside them
-    /// all: a dialog reads the tint of the environment its modifier was
-    /// attached in, not the tint of the view it decorates, so a `.tint` placed
-    /// inside the chain reaches the content and misses the dialogs. Screens
-    /// whose own content relies on the inherited blue re-apply
-    /// `.tint(.wtmDarkBlue)` above their first `.alert`.
-    ///
-    /// This is also why the appearance proxy in `AppDelegate` can't do the job
-    /// on its own — SwiftUI sets the tint on the alert controller itself, and
-    /// that beats `UIView.appearance(whenContainedInInstancesOf:)`.
-    ///
-    /// Destructive buttons keep their red: that comes from the button's role.
-    func plainDialogButtons() -> some View {
-        tint(Color.wtmDialogAction)
     }
 }
 
@@ -764,3 +752,74 @@ extension Status {
 
 
 
+
+// MARK: - Explicit content
+
+/// Someone else's words, hidden behind "tap to reveal" when they're explicit
+/// and you have explicit mode off.
+///
+/// `content` draws the text it's handed — the real words, or the placeholder
+/// while they're hidden — so the hidden state keeps the look of wherever it
+/// sits. Tapping the placeholder asks whether to show it just this once or
+/// turn explicit mode on for good.
+struct ExplicitGate<Content: View>: View {
+    let text: String
+    @ViewBuilder let content: (String) -> Content
+
+    static var placeholder: String { "explicit: tap to reveal" }
+
+    @AppStorage(ExplicitMode.defaultsKey) private var explicitOn = false
+    @State private var revealedOnce = false
+    @State private var showPrompt = false
+    @State private var enableFailed = false
+
+    private var isHidden: Bool {
+        !explicitOn && !revealedOnce && ProfanityManager.shared.checkForProfanity(in: text)
+    }
+
+    var body: some View {
+        if isHidden {
+            Button {
+                showPrompt = true
+            } label: {
+                content(Self.placeholder)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("explicit content hidden")
+            .accessibilityHint("shows options for revealing it")
+            .wtmAlert(
+                "explicit content",
+                isPresented: $showPrompt,
+                message: "this has some words you've chosen not to see.",
+                actions: [
+                    WTMAlertAction("show just this once", style: .primary) {
+                        withAnimation(.snappy) { revealedOnce = true }
+                    },
+                    WTMAlertAction("turn on explicit mode") { enableExplicitMode() },
+                    WTMAlertAction("cancel")
+                ]
+            )
+            .wtmAlert(
+                "couldn't save",
+                isPresented: $enableFailed,
+                message: "we couldn't turn on explicit mode. please try again."
+            )
+        } else {
+            content(text)
+        }
+    }
+
+    private func enableExplicitMode() {
+        Task {
+            do {
+                // `explicitOn` follows the stored value, so this view and every
+                // other gate open up by themselves once it's saved.
+                try await ExplicitMode.set(true)
+            } catch {
+                Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
+                enableFailed = true
+            }
+        }
+    }
+}

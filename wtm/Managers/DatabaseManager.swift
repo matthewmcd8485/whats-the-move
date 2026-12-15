@@ -82,7 +82,8 @@ final class DatabaseManager: @unchecked Sendable {
             FirestoreKeys.User.phoneKeys : PhoneNumbers.matchKeys(for: user.phoneNumber),
             FirestoreKeys.User.userIdentifier : user.uid,
             FirestoreKeys.User.fcmToken : user.fcmToken,
-            FirestoreKeys.User.status : user.status,
+            FirestoreKeys.User.status : Self.storedStatus(user.status),
+            FirestoreKeys.User.customStatus : user.status == Status.custom.rawValue,
             FirestoreKeys.User.substatus : user.substatus,
             FirestoreKeys.User.joined : user.joinedTime,
             FirestoreKeys.User.profileImageURL : user.profileImageURL,
@@ -118,9 +119,16 @@ final class DatabaseManager: @unchecked Sendable {
     
     public func updateUserStatus(uid: String, status: String, substatus: String) async throws {
         try await db.collection(FirestoreKeys.Collection.users).document(uid).setData([
-            FirestoreKeys.User.status : status,
+            FirestoreKeys.User.status : Self.storedStatus(status),
+            FirestoreKeys.User.customStatus : status == Status.custom.rawValue,
             FirestoreKeys.User.substatus : substatus
         ], merge: true)
+    }
+
+    /// What goes in the `Status` field. A custom status is written as "busy"
+    /// so older builds show it as a maybe; see `FirestoreKeys.User.customStatus`.
+    private static func storedStatus(_ status: String) -> String {
+        status == Status.custom.rawValue ? Status.busy.rawValue : status
     }
     
     /// Counts one trip to the tip jar, and hands back the new total.
@@ -288,10 +296,20 @@ final class DatabaseManager: @unchecked Sendable {
     public func updateBoredRequestResponse(requestID: String, uid: String, status: String, substatus: String) async throws {
         try await boredRequestRef(requestID).setData([
             FirestoreKeys.BoredRequest.availabilityField(forUID: uid) : status,
-            FirestoreKeys.BoredRequest.substatusField(forUID: uid) : substatus
+            FirestoreKeys.BoredRequest.substatusField(forUID: uid) : substatus,
+            FirestoreKeys.BoredRequest.quietEditField(forUID: uid) : false
         ], merge: true)
     }
-    
+
+    /// Rewrites the message of an answer already given without it counting as
+    /// a new one: the availability is left alone and the push fan-out skips it.
+    public func quietlyUpdateBoredRequestResponse(requestID: String, uid: String, substatus: String) async throws {
+        try await boredRequestRef(requestID).setData([
+            FirestoreKeys.BoredRequest.substatusField(forUID: uid) : substatus,
+            FirestoreKeys.BoredRequest.quietEditField(forUID: uid) : true
+        ], merge: true)
+    }
+
     // MARK: - Friend Groups
     /// One group, by id.
     ///
@@ -531,6 +549,74 @@ final class DatabaseManager: @unchecked Sendable {
         return match.profile
     }
     
+    // MARK: - Handles
+
+    /// The uid holding `handle`, or nil if nobody has it.
+    ///
+    /// A read of `handles/{handle}` by id, which the rules allow; listing
+    /// that collection isn't, so this can't be used to enumerate everyone.
+    public func handleOwner(_ handle: String) async throws -> String? {
+        let document = try await db
+            .collection(FirestoreKeys.Collection.handles)
+            .document(handle)
+            .getDocument()
+        guard document.exists else { return nil }
+        return document.get(FirestoreKeys.Handle.userIdentifier) as? String
+    }
+
+    /// The account holding `handle`, for the add-friend search.
+    public func findUser(handle: String) async throws -> User {
+        guard let uid = try await handleOwner(handle) else { throw DatabaseError.failedToFetch }
+        let user = try await downloadUser(uid: uid)
+        // A soft-deleted account gives its handle back, but one deleted by a
+        // build from before handles existed won't have.
+        guard user.name != "user deleted" else { throw DatabaseError.failedToFetch }
+        return user
+    }
+
+    /// Claims `handle` for the signed-in account, giving up any it held
+    /// before; nil gives it up without taking another. Returns what the
+    /// account holds afterwards.
+    ///
+    /// Goes through the `setHandle` function rather than writing the field:
+    /// the server is what checks the blocked list and that nobody else has
+    /// it, inside one transaction, and the rules refuse the field from here.
+    @discardableResult
+    public func setHandle(_ handle: String?) async throws -> String? {
+        do {
+            let response = try await functions
+                .httpsCallable("setHandle")
+                .call(["handle": handle.map { $0 as Any } ?? NSNull()])
+            let payload = response.data as? [String: Any]
+            return payload?["handle"] as? String
+        } catch let error as NSError where error.domain == FunctionsErrorDomain {
+            let details = error.userInfo[FunctionsErrorDetailsKey] as? [String: Any]
+            switch FunctionsErrorCode(rawValue: error.code) {
+            case .alreadyExists:
+                throw HandleClaimError.rejected(.taken)
+            case .invalidArgument:
+                throw HandleClaimError.rejected(Self.handleProblem(from: details?["reason"] as? String))
+            default:
+                Log.database.error("setHandle failed: \(error.localizedDescription, privacy: .public)")
+                throw HandleClaimError.failed
+            }
+        }
+    }
+
+    /// The server's reason for refusing a handle, in the app's terms.
+    private static func handleProblem(from reason: String?) -> Handles.Problem {
+        switch reason {
+        case "tooShort": .tooShort
+        case "tooLong": .tooLong
+        case "badEdges": .badEdges
+        case "doubledSeparators": .doubledSeparators
+        case "noLetters": .noLetters
+        case "reserved": .reserved
+        case "explicit": .explicit
+        default: .badCharacters
+        }
+    }
+
     // MARK: - Download Users In Subcollection
     // MARK: - Download All Friends
     public func downloadAllFriends(uid: String) async throws -> [Friend] {

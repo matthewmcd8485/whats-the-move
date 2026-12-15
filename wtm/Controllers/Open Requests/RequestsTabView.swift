@@ -171,11 +171,12 @@ final class OpenRequestsModel {
 }
 
 struct OpenRequestsView: View {
+    @Environment(\.explicitMode) private var explicit
     let model: OpenRequestsModel
     var onSelect: (OpenRequestsModel.Item) -> Void = { _ in }
 
     var body: some View {
-        ScreenScaffold(title: "requests", subtitle: "your friends are bored. fix that!", scrolls: false) {
+        ScreenScaffold(title: "requests", subtitle: (explicit ? "your friends are bored, and somehow you're the best they've got." : "your friends are bored. fix that!"), scrolls: false) {
             content
         }
         .task { await model.load() }
@@ -188,7 +189,7 @@ struct OpenRequestsView: View {
             CenteredMessage(text: "loading...", color: .wtmDarkBlue)
         } else if model.items.isEmpty {
             CenteredMessage(
-                text: "no one is bored right now.\n\nenjoy the peace and quiet, i guess.",
+                text: (explicit ? "no one is bored right now.\n\nor they're all hanging out without you. who's to say." : "no one is bored right now.\n\nenjoy the peace and quiet, i guess."),
                 font: .wtmRegular(18, relativeTo: .body)
             )
         } else {
@@ -489,7 +490,9 @@ struct RequestDetailView: View {
             // middle of the screen.
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
-                    responseOptions
+                    Section("change your response...") {
+                        responseOptions
+                    }
                 } label: {
                     Image(systemName: "bubble.and.pencil")
                 }
@@ -529,37 +532,49 @@ struct RequestDetailView: View {
                 setExpiry(to: newExpiry, isEnding: false)
             }
         }
-        // Everything that stays blue goes above this line; the alerts and
-        // dialogs below it pick up the neutral tint `plainDialogButtons` puts
-        // in the environment, which is why they're grouped at the end.
         .tint(.wtmDarkBlue)
         // Still here for the other way in — tapping your own row, which can't
         // open a Menu programmatically.
-        .confirmationDialog("change your response", isPresented: $showStatusChoice, titleVisibility: .visible) {
-            responseOptions
-            Button("oops, cancel", role: .cancel) {}
-        } message: {
-            Text("are you free today?")
-        }
-        .alert("error loading request", isPresented: Bindable(model).failed) {
-            Button("okay") { dismiss() }
-        } message: {
-            Text("there was an error loading this request. please try again later.")
-        }
-        .alert(notice?.title ?? "", isPresented: $showNotice) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text(notice?.message ?? "")
-        }
+        .wtmAlert(
+            "change your response",
+            isPresented: $showStatusChoice,
+            message: ExplicitMode.flair("are you free today?", "are you free today, or are you going to make this weird?"),
+            actions: responseActions + [WTMAlertAction("oops, cancel")]
+        )
+        .wtmAlert(
+            "error loading request",
+            isPresented: Bindable(model).failed,
+            message: ExplicitMode.flair("there was an error loading this request. please try again later.", "this request is being a little bitch. try again later."),
+            actions: [WTMAlertAction("okay", style: .primary) { dismiss() }]
+        )
+        .wtmAlert(notice?.title ?? "", isPresented: $showNotice, message: notice?.message)
         // Extending is harmless and happens straight off the menu; ending it
         // takes the request off everyone else's list too, so it asks first.
-        .alert("end this request?", isPresented: $showEndConfirm) {
-            Button("nevermind", role: .cancel) {}
-            Button("end it", role: .destructive) { endNow() }
-        } message: {
-            Text("this expires it right now and takes it off everyone's list.\n\nthere's no undoing it.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "end this request?",
+            isPresented: $showEndConfirm,
+            message: ExplicitMode.flair("this expires it right now and takes it off everyone's list.\n\nthere's no undoing it.", "this ends it for everyone, right now.\n\nlike your last relationship, there's no undoing it."),
+            actions: [
+                WTMAlertAction("end it", style: .destructivePrimary) { endNow() },
+                WTMAlertAction("nevermind")
+            ]
+        )
+    }
+
+    /// `responseOptions` as alert actions, for the dialog the "you" row opens.
+    private var responseActions: [WTMAlertAction] {
+        BoredResponseCategory.presetCategories.map { category in
+            WTMAlertAction(category.menuLabel, systemImage: category.compactIconName, color: category.color) {
+                responseEdit = .presets(category)
+            }
+        } + [
+            // The uncategorised purple, which is what the custom screen opens in.
+            WTMAlertAction(
+                "custom...",
+                systemImage: BoredResponseCategory.uncategorized.compactIconName,
+                color: BoredResponseCategory.uncategorized.color
+            ) { responseEdit = .custom }
+        ]
     }
 
     /// The expiry actions, in the order they're most likely to be wanted:
@@ -583,16 +598,16 @@ struct RequestDetailView: View {
         }
     }
 
-    /// The response choices, shared by the toolbar menu and the dialog that the
-    /// "you" row opens.
+    /// The response choices in the toolbar menu. `responseActions` mirrors
+    /// these for the alert the "you" row opens.
     @ViewBuilder
     private var responseOptions: some View {
         ForEach(BoredResponseCategory.presetCategories) { category in
-            Button(category.menuLabel, systemImage: category.iconName) {
+            Button(category.menuLabel, systemImage: category.compactIconName) {
                 responseEdit = .presets(category)
             }
         }
-        Button("custom...", systemImage: "square.and.pencil") { responseEdit = .custom }
+        Button("custom...", systemImage: BoredResponseCategory.uncategorized.compactIconName) { responseEdit = .custom }
     }
 
     @ViewBuilder
@@ -752,11 +767,11 @@ struct RequestDetailView: View {
             return
         }
         guard user.name != "user deleted" else {
-            return notify("user deleted", "sorry, we don't specialize in communicating with ghosts.")
+            return notify("user deleted", ExplicitMode.flair("sorry, we don't specialize in communicating with ghosts.", "they deleted their account.\n\nmaybe it was something you said."))
         }
         if ReportingManager.shared.userIsBlocked(theirUID: user.uid)
             || ReportingManager.shared.userBlockedYou(theirUID: user.uid) {
-            return notify("user blocked", "either you blocked this person, or they blocked you.\n\nquit it with these toxic friends!")
+            return notify("user blocked", ExplicitMode.flair("either you blocked this person, or they blocked you.\n\nquit it with these toxic friends!", "either you blocked this person, or they blocked you.\n\nwe don't ask questions. we just assume it was you."))
         }
 
         if LocalCacheManager.shared.isCachedFriend(uid: user.uid) {
@@ -795,7 +810,7 @@ struct RequestDetailView: View {
                 isChangingExpiry = false
                 notify(
                     isEnding ? "couldn't end it" : "couldn't extend it",
-                    "there was a problem changing when this request expires. please try again."
+                    ExplicitMode.flair("there was a problem changing when this request expires. please try again.", "time is a construct, and so, apparently, is this button. try again.")
                 )
             }
         }
@@ -816,10 +831,12 @@ struct ResponseRowView: View {
                     .font(.wtmBold(20, relativeTo: .body))
                     .foregroundStyle(Color.wtmDarkBlue)
                     .lineLimit(1)
-                Text(person.responseSubstatus)
-                    .font(.wtmThin(12, relativeTo: .caption))
-                    .foregroundStyle(Color.wtmSecondaryLabel)
-                    .lineLimit(1)
+                ExplicitGate(text: person.responseSubstatus) { shown in
+                    Text(shown)
+                        .font(.wtmThin(12, relativeTo: .caption))
+                        .foregroundStyle(Color.wtmSecondaryLabel)
+                        .lineLimit(1)
+                }
             }
             Spacer()
             Image(systemName: "chevron.right")
@@ -833,41 +850,31 @@ struct ResponseRowView: View {
 // MARK: - Change response
 
 struct ChangeResponseView: View {
+    @Environment(\.explicitMode) private var explicit
     let category: BoredResponseCategory
     let onPick: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var showExclusiveHelp = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ResponseCategoryHeading(category: category)
 
-            Text("pick a message to go with your response.")
+            Text((explicit ? "pick a message. feel free to choose violence." : "pick a message to go with your response."))
                 .font(.wtmSubtitle)
                 .foregroundStyle(Color.wtmSecondaryLabel)
                 .padding(.horizontal, WTMLayout.sideMargin)
                 .padding(.top, 8)
 
-            List(category.presetMessages, id: \.self) { option in
-                Button {
-                    onPick(option)
-                    dismiss()
-                } label: {
-                    HStack {
-                        Text(option)
-                            .font(.wtmRegular(18, relativeTo: .body))
-                            .foregroundStyle(Color.wtmDarkBlue)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.gray)
-                    }
-                    .frame(minHeight: 40)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.wtmBackground)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+            // Ahead of the list, so the bubble is explained before you meet it.
+            if hasExclusives {
+                exclusiveLegend
+                    .padding(.horizontal, WTMLayout.sideMargin)
+            }
+
+            List(category.offeredMessages, id: \.self) { option in
+                row(for: option)
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
@@ -875,6 +882,84 @@ struct ChangeResponseView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.wtmBackground)
+        .wtmAlert(
+            "explicit mode exclusive",
+            systemImage: "exclamationmark.bubble.fill",
+            isPresented: $showExclusiveHelp,
+            message: "replies marked with this bubble only show up because you have explicit mode on.\n\nfriends who have it off won't see the words. they get a \"tap to reveal\" instead, and their notification just says you said something naughty.",
+            actions: [WTMAlertAction("got it", style: .primary)]
+        )
+    }
+
+    /// Whether this list includes any of the explicit-mode-only messages.
+    private var hasExclusives: Bool {
+        category.offeredMessages.contains(where: isExclusive)
+    }
+
+    private func isExclusive(_ option: String) -> Bool {
+        category.explicitPresetMessages.contains(option)
+    }
+
+    private func row(for option: String) -> some View {
+        Button {
+            onPick(option)
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                Text(option)
+                    .font(.wtmRegular(18, relativeTo: .body))
+                    .foregroundStyle(Color.wtmDarkBlue)
+                if isExclusive(option) {
+                    ExplicitExclusiveSymbol(size: 15)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.gray)
+            }
+            .frame(minHeight: 40)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.wtmBackground)
+        .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+        .accessibilityLabel(isExclusive(option) ? "\(option), explicit mode exclusive" : option)
+    }
+
+    /// Says what the bubble means, with a way to find out more.
+    private var exclusiveLegend: some View {
+        HStack(spacing: 6) {
+            ExplicitExclusiveSymbol(size: 13)
+            Text("explicit mode exclusive")
+                .font(.wtmRegular(13, relativeTo: .footnote))
+                .foregroundStyle(Color.wtmSecondaryLabel)
+            Button {
+                showExclusiveHelp = true
+            } label: {
+                Image(systemName: "questionmark.circle")
+                    .font(.system(size: 14, weight: .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.wtmSecondaryLabel)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("what's explicit mode exclusive?")
+        }
+    }
+}
+
+/// Marks a canned reply that's only offered with explicit mode on. The same
+/// bubble as the explicit mode row in settings, filled.
+struct ExplicitExclusiveSymbol: View {
+    var size: CGFloat = 15
+
+    var body: some View {
+        Image(systemName: "exclamationmark.bubble.fill")
+            .font(.system(size: size, weight: .regular))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(Color.wtmDarkBlue)
+            .accessibilityHidden(true)
     }
 }
 
@@ -890,7 +975,9 @@ struct BoredResponseSymbol: View {
     var size: CGFloat = 24
 
     var body: some View {
-        Image(systemName: category?.iconName ?? "questionmark.circle")
+        // No answer yet gets a dotted ring rather than a question mark, which
+        // now means "maybe".
+        Image(systemName: category?.iconName ?? "circle.dotted")
             .font(.system(size: size, weight: .regular))
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(category?.color ?? Color.gray)
@@ -933,6 +1020,7 @@ struct CustomResponseView: View {
     @State private var category: BoredResponseCategory = .uncategorized
     @State private var message = ""
     @State private var showProfanityWarning = false
+    @State private var explicitSaveFailed = false
     @FocusState private var isWriting: Bool
 
     /// Short because it has to survive a notification banner, where anything
@@ -955,7 +1043,7 @@ struct CustomResponseView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ResponseCategoryHeading(category: category)
 
-                Text("say whatever you want, then pick how free you are.")
+                Text(ExplicitMode.isOn ? "say whatever the hell you want, then pick how free you are." : "say whatever you want, then pick how free you are.")
                     .font(.wtmSubtitle)
                     .foregroundStyle(Color.wtmSecondaryLabel)
                     .padding(.horizontal, WTMLayout.sideMargin)
@@ -979,15 +1067,21 @@ struct CustomResponseView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Restores the blue for everything above it, so only the alert below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("ok, potty mouth", isPresented: $showProfanityWarning) {
-            Button("fine", role: .cancel) {}
-        } message: {
-            Text("there are some less-than-ideal words in there.\n\nyour friends get this as a notification, so keep it clean — or turn on explicit mode in settings.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "ok, potty mouth",
+            isPresented: $showProfanityWarning,
+            message: "there are some less-than-ideal words in there.\n\nyour friends get this as a notification, so keep it clean, or turn on explicit mode.",
+            actions: [
+                WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitAndSend() },
+                WTMAlertAction("fine, i'll fix it")
+            ]
+        )
+        .wtmAlert(
+            "couldn't save",
+            isPresented: $explicitSaveFailed,
+            message: "we couldn't turn on explicit mode. please try again."
+        )
         .onAppear { isWriting = true }
     }
 
@@ -999,9 +1093,11 @@ struct CustomResponseView: View {
                 } label: {
                     VStack(spacing: 6) {
                         BoredResponseSymbol(category: option, size: 24)
+                            // Filled once chosen, matching the tinted card behind it.
+                            .symbolVariant(category == option ? .fill : .none)
                         Text(option.shortLabel)
                             .font(.wtmRegular(12, relativeTo: .caption))
-                            .foregroundStyle(Color.wtmSecondaryLabel)
+                            .foregroundStyle(option.color)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
@@ -1065,7 +1161,7 @@ struct CustomResponseView: View {
         // Explicit mode is exactly the switch for opting out of this, so it's
         // the one thing that skips the check. Everyone else's message is
         // filtered, because it goes out to the whole group as a push.
-        if !UserDefaults.standard.bool(forKey: "explicit"),
+        if !ExplicitMode.isOn,
            ProfanityManager.shared.checkForProfanity(in: text) {
             showProfanityWarning = true
             return
@@ -1074,6 +1170,20 @@ struct CustomResponseView: View {
         isWriting = false
         onSend(category, text)
         dismiss()
+    }
+
+    /// The potty-mouth alert's shortcut: switch explicit mode on, then send
+    /// the message that was just refused.
+    private func enableExplicitAndSend() {
+        Task {
+            do {
+                try await ExplicitMode.set(true)
+                send()
+            } catch {
+                Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
+                explicitSaveFailed = true
+            }
+        }
     }
 }
 

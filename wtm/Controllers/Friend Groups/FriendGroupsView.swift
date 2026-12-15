@@ -25,6 +25,7 @@ final class FriendGroupsViewModel {
 }
 
 struct FriendGroupsView: View {
+    @Environment(\.explicitMode) private var explicit
     var onSelectGroup: (FriendGroup) -> Void = { _ in }
     var onCreateGroup: (String) -> Void = { _ in }
 
@@ -61,28 +62,27 @@ struct FriendGroupsView: View {
                 .accessibilityLabel("new group")
             }
         }
-        // Restores the blue for everything above it, so only the alerts below
-        // pick up the neutral tint `plainDialogButtons` puts in the environment.
         .tint(.wtmDarkBlue)
-        .alert("name group", isPresented: $showNameAlert) {
-            TextField("ex. the dream team", text: $newGroupName)
-                .textInputAutocapitalization(.never)
-            Button("cancel", role: .cancel) { newGroupName = "" }
-            Button("save") { submitNewGroup() }
-        } message: {
-            Text("enter a name for the new group.")
-        }
-        .alert("slow your roll", isPresented: $showFewFriendsAlert) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text("you need to have at least two friends to create a friend group. nice try, though.")
-        }
-        .alert("ok, potty mouth", isPresented: $showProfanityAlert) {
-            Button("okay", role: .cancel) {}
-        } message: {
-            Text("there are some less-than-ideal words used in your group name. please make sure it is appropriate.")
-        }
-        .plainDialogButtons()
+        .wtmAlert(
+            "name group",
+            isPresented: $showNameAlert,
+            message: ExplicitMode.flair("enter a name for the new group.", "what are we calling this little shitshow?"),
+            textField: WTMAlertTextField("ex. the dream team", text: $newGroupName),
+            actions: [
+                WTMAlertAction("save", style: .primary) { submitNewGroup() },
+                WTMAlertAction("cancel") { newGroupName = "" }
+            ]
+        )
+        .wtmAlert(
+            "slow your roll",
+            isPresented: $showFewFriendsAlert,
+            message: ExplicitMode.flair("you need to have at least two friends to create a friend group. nice try, though.", "you need at least two friends to make a group.\n\none friend and you is just called a hostage situation.")
+        )
+        .wtmAlert(
+            "ok, potty mouth",
+            isPresented: $showProfanityAlert,
+            message: ExplicitMode.nameRejection(isGroup: true)
+        )
     }
 
     @ViewBuilder
@@ -91,7 +91,7 @@ struct FriendGroupsView: View {
             CenteredMessage(text: "loading...")
         } else if viewModel.groups.isEmpty {
             CenteredMessage(
-                text: "you don't have any groups yet.\n\ncreate one below.",
+                text: (explicit ? "you don't have any groups yet.\n\nmake one. it's not like anyone's inviting you to theirs." : "you don't have any groups yet.\n\ncreate one below."),
                 font: .wtmSubtitle
             )
         } else {

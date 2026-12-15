@@ -70,6 +70,7 @@ final class ProfileSyncManager {
         defaults.set(user.joinedTime, forKey: "joinedTime")
         defaults.set(user.explicit, forKey: "explicit")
         defaults.set(user.tips, forKey: Self.tipCountKey)
+        Handles.mine = user.handle
     }
 
     /// Key the tip count is mirrored under, so the profile can draw its stars

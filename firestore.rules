@@ -60,7 +60,13 @@ service cloud.firestore {
       // `in` query — the batch would be a `list`.
       allow list: if false;
 
-      allow create, update: if signedIn() && me() == uid;
+      // `Handle` is left out: only the `setHandle` function writes it, which
+      // is where the blocked-words and uniqueness checks live. Letting the
+      // app write it would let any client skip both.
+      allow create: if signedIn() && me() == uid
+        && !("Handle" in request.resource.data);
+      allow update: if signedIn() && me() == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["Handle"]);
       // Accounts are soft-deleted by overwriting their fields, never removed.
       allow delete: if false;
 
@@ -100,6 +106,17 @@ service cloud.firestore {
     // client already filters on.
     match /{path=**}/friends/{friendUID} {
       allow read: if signedIn() && me() == friendUID;
+    }
+
+    // MARK: - Handles
+
+    // One document per claimed handle, named after it. Readable by id, which
+    // is how the add-friend search and the "is this taken?" check work, but
+    // not listable, so it can't be used to page through everyone. Writes go
+    // through the `setHandle` function, which bypasses these rules.
+    match /handles/{handle} {
+      allow get: if signedIn();
+      allow list, write: if false;
     }
 
     // MARK: - Friend groups
@@ -149,7 +166,9 @@ service cloud.firestore {
         && me() in resource.data.Recipients;
 
       // Ending a request moves its expiry rather than deleting it — the
-      // answers already given live on the same document.
+      // answers already given live on the same document. Cleanup is done by
+      // the TTL policy on `Expires At` (see firestore.indexes.json), which
+      // deletes server-side and bypasses these rules.
       allow delete: if false;
     }
 

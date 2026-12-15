@@ -20,15 +20,26 @@ struct WTMApp: App {
     @State private var session = SessionModel()
     /// Shared with `AppDelegate`, which is where notification responses land.
     @State private var deepLinks = DeepLinkRouter.shared
+    /// Observed here so every screen's copy changes the moment it's toggled.
+    @AppStorage(ExplicitMode.defaultsKey) private var explicit = false
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(session)
                 .environment(deepLinks)
+                .environment(\.explicitMode, explicit)
                 .tint(.wtmDarkBlue)
+                // Shared profile links. Parked on the router so one opened
+                // before sign-in is still waiting once the tabs exist.
+                .onOpenURL { deepLinks.handle(url: $0) }
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Whether explicit mode is on, for views that swap in saltier copy.
+    @Entry var explicitMode = false
 }
 
 // MARK: - Session state
@@ -281,7 +292,7 @@ struct LaunchView: View {
     private var status: some View {
         VStack(spacing: 14) {
             if showsRetry {
-                Text("this is taking a while.\ncheck your connection?")
+                Text(ExplicitMode.flair("this is taking a while.\ncheck your connection?", "this is taking forever.\nare you on airplane wifi or something?"))
                     .font(.wtmSubtitle)
                     .foregroundStyle(Color.wtmDarkBlue)
                     .multilineTextAlignment(.center)
@@ -343,14 +354,17 @@ struct MainTabView: View {
     /// Not called `Tab` — that would shadow SwiftUI's `Tab` view inside this
     /// type, and the tab builders below need it.
     enum TabID: Hashable {
-        case friends, groups, home, notifications, myself
+        case friends, groups, home, notifications, me
     }
 
     @State private var selection: TabID = .home
+    /// Set once the notifications ask is out of the way, so the handle ask
+    /// doesn't land on top of it.
+    @State private var notificationNudgeDone = false
     @Environment(DeepLinkRouter.self) private var deepLinks
 
     var body: some View {
-        // All five use `Tab(_:systemImage:value:)`. A photo in the "myself" item
+        // All five use `Tab(_:systemImage:value:)`. A photo in the "me" item
         // doesn't work: the bar extracts a plain image out of the tab's label
         // and draws it as a template, so the picture came through as a solid
         // black square no matter what rendering mode was asked for.
@@ -367,7 +381,7 @@ struct MainTabView: View {
             Tab("requests", systemImage: "bubble.left.and.bubble.right.fill", value: TabID.notifications) {
                 RequestsTabView()
             }
-            Tab("myself", systemImage: "person.crop.square.fill", value: TabID.myself) {
+            Tab("me", systemImage: "person.crop.square.fill", value: TabID.me) {
                 ProfileTabView()
             }
         }
@@ -384,8 +398,31 @@ struct MainTabView: View {
         }
         .task {
             if deepLinks.boredRequest != nil { selection = .notifications }
+            if deepLinks.groupID != nil { selection = .groups }
+            openLinkedProfile(deepLinks.profileUID)
         }
-        .notificationNudge()
+        .onChange(of: deepLinks.profileUID) { _, uid in
+            openLinkedProfile(uid)
+        }
+        // Same idea for a group someone added you to: select the tab and let
+        // `GroupsTabView` push the group.
+        .onChange(of: deepLinks.groupID) { _, groupID in
+            if groupID != nil { selection = .groups }
+        }
+        .notificationNudge { notificationNudgeDone = true }
+        .handleNudge(isReady: notificationNudgeDone)
+    }
+
+    /// A shared profile opens in the friends tab, which decides between their
+    /// profile and the add-friend screen. Your own link just shows you yours.
+    private func openLinkedProfile(_ uid: String?) {
+        guard let uid else { return }
+        if uid == SecureStorage.uid {
+            deepLinks.clearProfile()
+            selection = .me
+        } else {
+            selection = .friends
+        }
     }
 }
 
@@ -400,34 +437,31 @@ struct MainTabView: View {
 /// error and, because the checker then gives up on the file, a cascade of
 /// bogus "cannot find X in scope" errors for everything else in it.
 private struct NotificationNudge: ViewModifier {
+    /// Called once there's nothing more to show: no ask was needed, or the
+    /// alert was answered.
+    var onFinished: () -> Void = {}
+
     @State private var reason: PushManager.PromptReason?
     @State private var isPresented = false
 
     func body(content: Content) -> some View {
         content
             .task { await offerIfNeeded() }
-            // Restores the blue for the tabs, so only the alert below picks up
-            // the neutral tint `plainDialogButtons` puts in the environment.
-            .tint(.wtmDarkBlue)
-            .alert(reason?.title ?? "", isPresented: $isPresented) {
-                actions
-            } message: {
-                Text(reason?.message ?? "")
+            .onChange(of: isPresented) { _, showing in
+                if !showing { onFinished() }
             }
-            .plainDialogButtons()
+            .tint(.wtmDarkBlue)
+            .wtmAlert(reason?.title ?? "", isPresented: $isPresented, message: reason?.message, actions: actions)
     }
 
-    @ViewBuilder
-    private var actions: some View {
+    private var actions: [WTMAlertAction] {
+        var actions: [WTMAlertAction] = []
         if let reason {
-            Button(reason.actionTitle) { accept(reason) }
+            actions.append(WTMAlertAction(reason.actionTitle, style: .primary) { accept(reason) })
         }
-        Button("don't ask again", role: .destructive) {
-            PushManager.suppressPrompts()
-        }
-        Button("not now", role: .cancel) {
-            PushManager.notePromptDeclined()
-        }
+        actions.append(WTMAlertAction("not now") { PushManager.notePromptDeclined() })
+        actions.append(WTMAlertAction("don't ask again", style: .destructive) { PushManager.suppressPrompts() })
+        return actions
     }
 
     private func accept(_ reason: PushManager.PromptReason) {
@@ -447,14 +481,88 @@ private struct NotificationNudge: ViewModifier {
     private func offerIfNeeded() async {
         // A beat, so the ask doesn't land on top of the launch transition.
         try? await Task.sleep(for: .seconds(2))
-        guard let reason = await PushManager.promptReason() else { return }
+        guard let reason = await PushManager.promptReason() else {
+            onFinished()
+            return
+        }
         self.reason = reason
         isPresented = true
     }
 }
 
+// MARK: - Handle nudge
+
+/// Asks an account without a handle to pick one, once.
+///
+/// For accounts from before handles existed, and anyone logging in to one on
+/// a new install; new accounts are asked during onboarding instead, which
+/// marks this as handled either way. "Pick one" opens the edit screen in a
+/// sheet; either answer means it doesn't come back.
+private struct HandleNudge: ViewModifier {
+    let isReady: Bool
+
+    @State private var isPresented = false
+    @State private var showEditor = false
+    @State private var hasChecked = false
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: isReady) { await offerIfNeeded() }
+            .tint(.wtmDarkBlue)
+            .wtmAlert(
+                "get yourself a handle",
+                isPresented: $isPresented,
+                message: ExplicitMode.flair(
+                    "friends can find you by handle now, no phone number required.\n\npick one before someone else takes yours.",
+                    "friends can find you by handle now, no phone number required.\n\npick one before some asshole takes yours."
+                ),
+                actions: [
+                    WTMAlertAction("pick one", style: .primary) {
+                        Handles.promptHandled = true
+                        showEditor = true
+                    },
+                    WTMAlertAction("not now") { Handles.promptHandled = true }
+                ]
+            )
+            .sheet(isPresented: $showEditor) {
+                NavigationStack {
+                    EditHandleView(onSaved: { showEditor = false })
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("close", systemImage: "xmark") { showEditor = false }
+                            }
+                        }
+                }
+            }
+    }
+
+    private func offerIfNeeded() async {
+        guard isReady, !hasChecked else { return }
+        hasChecked = true
+        guard !Handles.promptHandled, Handles.mine == nil, let uid = SecureStorage.uid else { return }
+
+        // A beat after whatever came before, a system prompt included.
+        try? await Task.sleep(for: .seconds(1))
+
+        // Asked of the server rather than trusted from the local copy: a
+        // launch that couldn't sync the profile leaves `mine` nil for someone
+        // who does have one. No answer means no ask this time.
+        guard let user = try? await DatabaseManager.shared.downloadUser(uid: uid) else { return }
+        if let handle = user.handle {
+            Handles.mine = handle
+            Handles.promptHandled = true
+            return
+        }
+        isPresented = true
+    }
+}
+
 private extension View {
-    func notificationNudge() -> some View {
-        modifier(NotificationNudge())
+    func notificationNudge(onFinished: @escaping () -> Void) -> some View {
+        modifier(NotificationNudge(onFinished: onFinished))
+    }
+
+    func handleNudge(isReady: Bool) -> some View {
+        modifier(HandleNudge(isReady: isReady))
     }
 }

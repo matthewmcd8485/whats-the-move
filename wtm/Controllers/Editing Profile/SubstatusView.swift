@@ -65,6 +65,7 @@ struct StatusHeading: View {
 // MARK: - Preset substatus
 
 struct SubstatusView: View {
+    @Environment(\.explicitMode) private var explicit
     let status: Status
     /// Called once the substatus has been saved, so the caller can unwind the
     /// whole editing flow rather than popping a single screen.
@@ -77,7 +78,7 @@ struct SubstatusView: View {
         VStack(alignment: .leading, spacing: 0) {
             StatusHeading(status: status)
 
-            Text("pick a substatus to further personalize your rather lame profile.")
+            Text((explicit ? "pick a substatus. it won't fix your personality, but it's a start." : "pick a substatus to further personalize your rather lame profile."))
                 .font(.wtmSubtitle)
                 .foregroundStyle(Color.wtmSecondaryLabel)
                 .fixedSize(horizontal: false, vertical: true)
@@ -117,7 +118,7 @@ struct SubstatusView: View {
         .wtmAlert(
             "couldn't save",
             isPresented: $saveFailed,
-            message: "we couldn't update your status. please try again."
+            message: ExplicitMode.flair("we couldn't update your status. please try again.", "your status didn't save. the universe read it and said no. try again.")
         )
     }
 
@@ -148,6 +149,7 @@ struct CustomStatusView: View {
     @State private var isSaving = false
     @State private var saveFailed = false
     @State private var showProfanityWarning = false
+    @State private var explicitSaveFailed = false
     @FocusState private var isWriting: Bool
 
     /// Matches the custom response limit, and keeps it inside the status pill.
@@ -169,7 +171,7 @@ struct CustomStatusView: View {
             VStack(alignment: .leading, spacing: 0) {
                 StatusHeading(status: status)
 
-                Text("say whatever you want, then pick how free you are.")
+                Text(ExplicitMode.isOn ? "say whatever the hell you want, then pick how free you are." : "say whatever you want, then pick how free you are.")
                     .font(.wtmSubtitle)
                     .foregroundStyle(Color.wtmSecondaryLabel)
                     .padding(.horizontal, WTMLayout.sideMargin)
@@ -198,13 +200,21 @@ struct CustomStatusView: View {
         .wtmAlert(
             "ok, potty mouth",
             isPresented: $showProfanityWarning,
-            message: "there are some less-than-ideal words in there.\n\nyour friends can see your status, so keep it clean — or turn on explicit mode in settings.",
-            actions: [WTMAlertAction("fine", style: .primary)]
+            message: "there are some less-than-ideal words in there.\n\nyour friends can see your status, so keep it clean, or turn on explicit mode.",
+            actions: [
+                WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitAndSave() },
+                WTMAlertAction("fine, i'll fix it")
+            ]
+        )
+        .wtmAlert(
+            "couldn't save",
+            isPresented: $explicitSaveFailed,
+            message: "we couldn't turn on explicit mode. please try again."
         )
         .wtmAlert(
             "couldn't save",
             isPresented: $saveFailed,
-            message: "we couldn't update your status. please try again."
+            message: ExplicitMode.flair("we couldn't update your status. please try again.", "your status didn't save. the universe read it and said no. try again.")
         )
         .onAppear { isWriting = true }
     }
@@ -280,7 +290,7 @@ struct CustomStatusView: View {
         guard !text.isEmpty, !isSaving else { return }
 
         // Same rule as custom responses: explicit mode is the opt-out.
-        if !UserDefaults.standard.bool(forKey: "explicit"),
+        if !ExplicitMode.isOn,
            ProfanityManager.shared.checkForProfanity(in: text) {
             showProfanityWarning = true
             return
@@ -296,6 +306,23 @@ struct CustomStatusView: View {
             } catch {
                 Log.database.error("Failed to update status: \(error.localizedDescription, privacy: .public)")
                 saveFailed = true
+            }
+        }
+    }
+
+    /// The potty-mouth alert's shortcut: switch explicit mode on, then carry
+    /// on with the save that was just refused.
+    private func enableExplicitAndSave() {
+        isSaving = true
+        Task {
+            do {
+                try await ExplicitMode.set(true)
+                isSaving = false
+                save()
+            } catch {
+                isSaving = false
+                Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
+                explicitSaveFailed = true
             }
         }
     }

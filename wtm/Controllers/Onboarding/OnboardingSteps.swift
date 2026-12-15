@@ -2,7 +2,7 @@
 //  OnboardingSteps.swift
 //  wtm?
 //
-//  The five onboarding screens, all built on `OnboardingScaffold`. Copy, fonts
+//  The six onboarding screens, all built on `OnboardingScaffold`. Copy, fonts
 //  and colours are carried over from the storyboard scenes they replace.
 //
 
@@ -52,33 +52,30 @@ struct WelcomeStep: View {
                 UserDefaults.standard.set("No profile image yet", forKey: "profileImageURL")
             }
         }
-        // Restores the blue for everything above it, so only the dialog below
-        // picks up the neutral tint `plainDialogButtons` puts in the environment.
-        .tint(.wtmDarkBlue)
-        .confirmationDialog(
+        // A centred alert rather than a confirmation dialog, which on iOS 26+
+        // anchors to its source as a popover and pointed at empty space.
+        .wtmAlert(
             "agree before continuing",
             isPresented: $showTermsPrompt,
-            titleVisibility: .visible
-        ) {
-            Button("i agree") { onContinue() }
-            Button("privacy policy") {
-                open("https://matthewdevteam.weebly.com/privacy.html")
-            }
-            Button("terms") {
-                open("https://matthewdevteam.weebly.com/terms-and-conditions.html")
-            }
-            Button("i do not agree", role: .cancel) {}
-        } message: {
-            Text("by using this app, you agree to abide by the rules established in the privacy policy and terms & conditions.")
-        }
-        .plainDialogButtons()
+            message: "by using this app, you agree to abide by the rules established in the privacy policy and terms & conditions.",
+            actions: [
+                WTMAlertAction("i agree", style: .primary) { onContinue() },
+                // The links leave the alert up so the person can still
+                // accept after reading.
+                WTMAlertAction("privacy policy", dismissesAlert: false) {
+                    open("https://matthewdevteam.weebly.com/privacy.html")
+                },
+                WTMAlertAction("terms", dismissesAlert: false) {
+                    open("https://matthewdevteam.weebly.com/terms-and-conditions.html")
+                },
+                WTMAlertAction("i do not agree", style: .destructive)
+            ]
+        )
     }
 
     private func open(_ urlString: String) {
         guard let url = URL(string: urlString) else { return }
         UIApplication.shared.open(url)
-        // Re-present so the person can still accept after reading.
-        showTermsPrompt = true
     }
 }
 
@@ -210,6 +207,64 @@ struct NameStep: View {
         } catch {
             model.activeError = .underlying(error.localizedDescription)
         }
+    }
+}
+
+// MARK: - Handle
+
+/// Picking a handle. Optional: with the box empty, the button skips.
+///
+/// Only checks here. The account doesn't exist until the finishing step, and
+/// the server needs it to attach the handle to, so the claim happens there.
+struct HandleStep: View {
+    let onContinue: () -> Void
+
+    @Environment(OnboardingModel.self) private var model
+    @State private var handleModel = EditHandleModel(current: nil)
+
+    var body: some View {
+        OnboardingScaffold(
+            title: "claim your\nhandle",
+            subtitle: "so friends can find you without begging for your number.",
+            footnote: "\(Handles.minLength) to \(Handles.maxLength) letters, numbers, periods, dashes or underscores.\nyou can change it later on your profile.",
+            actionTitle: isSkipping ? "skip for now" : "continue",
+            isActionEnabled: canContinue
+        ) {
+            HandleField(model: handleModel, centered: true, autofocus: true) {
+                if canContinue { submit() }
+            }
+        } action: {
+            submit()
+        }
+    }
+
+    private var isSkipping: Bool { handleModel.normalized.isEmpty }
+
+    /// Held back only by a known problem or a lookup still out. A lookup that
+    /// failed outright lets it through; the claim decides.
+    private var canContinue: Bool {
+        switch handleModel.availability {
+        case .checking, .unavailable: false
+        case .idle, .available, .unchanged: true
+        }
+    }
+
+    private func submit() {
+        if isSkipping {
+            model.handle = nil
+            // Said no once already; the home screen shouldn't ask again.
+            Handles.promptHandled = true
+            onContinue()
+            return
+        }
+        // Too-short is held back while typing, so it can still turn up here.
+        if let problem = Handles.problem(with: handleModel.normalized) {
+            handleModel.availability = .unavailable(problem)
+            return
+        }
+        model.handle = handleModel.normalized
+        Handles.promptHandled = true
+        onContinue()
     }
 }
 
@@ -353,6 +408,11 @@ private func previewModel(busy: Bool = false) -> OnboardingModel {
 
 #Preview("Name") {
     NameStep {}
+        .environment(previewModel())
+}
+
+#Preview("Handle") {
+    HandleStep {}
         .environment(previewModel())
 }
 
