@@ -2,53 +2,121 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>add me on wtm?</title>
 
   <!-- Safari's Smart App Banner, for anyone who lands here with the app installed but the link didn't open it. -->
   <meta name="apple-itunes-app" content="app-id=1574130925">
 
+  <!-- Lets Safari tint its toolbar to match the page in each appearance. -->
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#d7d7d9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+
+  <link rel="icon" type="image/png" href="/img/favicon-64.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+
   <!-- The preview card iMessage and other apps draw for the link. -->
   <meta property="og:title" content="add me on wtm?">
   <meta property="og:description" content="tell your friends you're bored. find out who's down.">
   <meta property="og:type" content="website">
+  <meta property="og:image" content="https://what-s-the-move-529c1.web.app/img/og-icon.png">
+  <meta property="og:image:width" content="1024">
+  <meta property="og:image:height" content="1024">
 
   <style>
+    /* Colors mirror the app's asset catalog: backgroundColors, groupedCardBackground,
+       darkBlueOnLight, lightBlueOnLight, and secondaryLabelColors. */
+    :root {
+      --bg: #d7d7d9;
+      --card: #ffffff;
+      --title: #184059;
+      /* A shade darker than the app's secondary label so it passes contrast on white. */
+      --body: #4a6a82;
+      --button: #184059;
+      --button-text: #ffffff;
+      --shadow: rgba(24, 64, 89, 0.12);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1e;
+        --card: #262e36;
+        --title: #d7d7da;
+        --body: #a9b8c4;
+        --button: #5d8aa6;
+        --button-text: #ffffff;
+        --shadow: rgba(0, 0, 0, 0.4);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
     body {
       margin: 0;
       min-height: 100vh;
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
+      padding: 24px;
       font-family: -apple-system, system-ui, sans-serif;
-      background: #dbeafe;
-      color: #1e3a8a;
+      background: var(--bg);
+      color: var(--title);
       text-align: center;
+      -webkit-font-smoothing: antialiased;
     }
+
+    main {
+      width: 100%;
+      max-width: 360px;
+      padding: 40px 28px 32px;
+      border-radius: 28px;
+      background: var(--card);
+      box-shadow: 0 12px 40px var(--shadow);
+    }
+
+    .icon {
+      width: 112px;
+      height: 112px;
+      /* Matches the iOS icon corner radius closely enough at this size. */
+      border-radius: 25px;
+      box-shadow: 0 6px 20px var(--shadow);
+    }
+
+    h1 {
+      margin: 20px 0 8px;
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.5px;
+    }
+
+    p {
+      margin: 0;
+      font-size: 17px;
+      line-height: 1.4;
+      color: var(--body);
+    }
+
     a {
-      display: inline-block;
-      margin-top: 16px;
-      padding: 14px 28px;
+      display: block;
+      margin-top: 28px;
+      padding: 16px 28px;
       border-radius: 999px;
-      background: #1e3a8a;
-      color: #fff;
+      background: var(--button);
+      color: var(--button-text);
       text-decoration: none;
+      font-size: 19px;
       font-weight: 700;
     }
+    a:active { opacity: 0.8; }
   </style>
 </head>
 <body>
   <main>
+    <img class="icon" src="/img/icon-512.png" alt="wtm? app icon" width="112" height="112">
     <h1>wtm?</h1>
     <p>someone wants to add you. get the app to say yes.</p>
     <a href="https://apps.apple.com/app/id1574130925">get wtm?</a>
   </main>
-  <script>
-    // Only reached when the app isn't installed (iOS opens the app instead of
-    // this page when it is), so iPhones go straight to the App Store.
-    if (/iPhone|iPad|iPod/.test(navigator.userAgent)) {
-      window.location.replace("https://apps.apple.com/app/id1574130925");
-    }
-  </script>
 </body>
 </html>

@@ -15,7 +15,6 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
     case available
     case busy
     case doNotDisturb
-    case custom
 
     var id: String { rawValue }
 
@@ -26,7 +25,6 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
         case .available: .available
         case .busy: .busy
         case .doNotDisturb: .doNotDisturb
-        case .custom: .custom
         }
     }
 
@@ -36,7 +34,6 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
         case .available: "available"
         case .busy: "busy"
         case .doNotDisturb: "stfu!"
-        case .custom: "custom"
         }
     }
 
@@ -52,7 +49,6 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
             case .available: "none of your friends are available. or they saw it was you."
             case .busy: "all of your friends have better shit to do. which, fair."
             case .doNotDisturb: "nobody is telling you to fuck off right now.\n\ncherish this."
-            case .custom: "none of your friends are feeling creative right now. you really know how to pick 'em."
             }
         }
         return switch self {
@@ -60,7 +56,6 @@ enum FriendStatusFilter: String, CaseIterable, Identifiable {
         case .available: "none of your friends are available right now."
         case .busy: "all of your friends have better things to do."
         case .doNotDisturb: "nobody is telling you to go away right now.\n\nenjoy it."
-        case .custom: "none of your friends are feeling creative right now."
         }
     }
 }

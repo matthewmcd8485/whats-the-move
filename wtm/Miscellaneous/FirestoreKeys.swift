@@ -50,13 +50,6 @@ enum FirestoreKeys {
         static let fcmToken = "FCM Token"
         static let status = "Status"
         static let substatus = "Substatus"
-        /// `true` when `status` is a stand-in for a custom status.
-        ///
-        /// Builds from before custom statuses don't know the value "custom" and
-        /// would draw it as do-not-disturb, so `status` holds "busy" instead —
-        /// the nearest thing to "it's complicated" they can show — and this
-        /// flag tells newer builds to read it as custom.
-        static let customStatus = "Custom Status"
         static let profileImageURL = "Profile Image URL"
         static let joined = "Joined"
         static let explicit = "Explicit"

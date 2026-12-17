@@ -8,6 +8,7 @@
 import Foundation
 import FirebaseFirestore
 import FirebaseFunctions
+import os
 
 // `@unchecked` because the only stored property is a Firestore client, which
 // Firebase documents as thread-safe but does not annotate as Sendable. There is
@@ -82,8 +83,7 @@ final class DatabaseManager: @unchecked Sendable {
             FirestoreKeys.User.phoneKeys : PhoneNumbers.matchKeys(for: user.phoneNumber),
             FirestoreKeys.User.userIdentifier : user.uid,
             FirestoreKeys.User.fcmToken : user.fcmToken,
-            FirestoreKeys.User.status : Self.storedStatus(user.status),
-            FirestoreKeys.User.customStatus : user.status == Status.custom.rawValue,
+            FirestoreKeys.User.status : user.status,
             FirestoreKeys.User.substatus : user.substatus,
             FirestoreKeys.User.joined : user.joinedTime,
             FirestoreKeys.User.profileImageURL : user.profileImageURL,
@@ -91,10 +91,63 @@ final class DatabaseManager: @unchecked Sendable {
         ], merge: true)
     }
 
-    public func updateUserExplicit(uid: String, enabled: Bool) async throws {
-        try await db.collection(FirestoreKeys.Collection.users).document(uid).setData([
-            FirestoreKeys.User.explicit : enabled
-        ], merge: true)
+    /// Saves the explicit mode preference without hanging while offline (see
+    /// `mergeQueueingOffline`).
+    public func updateUserExplicit(
+        uid: String,
+        enabled: Bool,
+        onLateFailure: @escaping @Sendable (Error) -> Void
+    ) async throws {
+        try await mergeQueueingOffline(
+            [FirestoreKeys.User.explicit : enabled],
+            into: db.collection(FirestoreKeys.Collection.users).document(uid),
+            onLateFailure: onLateFailure
+        )
+    }
+
+    /// A merging `setData` that doesn't hang while offline.
+    ///
+    /// Firestore only confirms a write once the server has it, so awaiting it
+    /// with no connection never returns, and the explicit mode switch and its
+    /// clean-up sat on their spinners until the network came back. This waits
+    /// up to `limit` for an answer. Past that the write is left queued in
+    /// Firestore's local cache, which sends it on reconnect, and this returns
+    /// as if it had saved. A rejection that only arrives after that goes to
+    /// `onLateFailure`.
+    private func mergeQueueingOffline(
+        _ data: [String: Any],
+        into document: DocumentReference,
+        waitingAtMost limit: Duration = .seconds(3),
+        onLateFailure: @escaping @Sendable (Error) -> Void
+    ) async throws {
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        // True for whichever of the write and the timer gets there first, so
+        // the continuation is resumed exactly once.
+        let claim: @Sendable () -> Bool = {
+            answered.withLock { done in
+                defer { done = true }
+                return !done
+            }
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.setData(data, merge: true) { error in
+                if claim() {
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume()
+                    }
+                } else if let error {
+                    onLateFailure(error)
+                }
+            }
+
+            Task {
+                try? await Task.sleep(for: limit)
+                if claim() { continuation.resume() }
+            }
+        }
     }
     
     public func updateUserName(uid: String, name: String) async throws {
@@ -119,18 +172,29 @@ final class DatabaseManager: @unchecked Sendable {
     
     public func updateUserStatus(uid: String, status: String, substatus: String) async throws {
         try await db.collection(FirestoreKeys.Collection.users).document(uid).setData([
-            FirestoreKeys.User.status : Self.storedStatus(status),
-            FirestoreKeys.User.customStatus : status == Status.custom.rawValue,
+            FirestoreKeys.User.status : status,
             FirestoreKeys.User.substatus : substatus
         ], merge: true)
     }
 
-    /// What goes in the `Status` field. A custom status is written as "busy"
-    /// so older builds show it as a maybe; see `FirestoreKeys.User.customStatus`.
-    private static func storedStatus(_ status: String) -> String {
-        status == Status.custom.rawValue ? Status.busy.rawValue : status
+    /// `updateUserStatus` for the explicit clean-up, which mustn't hang while
+    /// offline (see `mergeQueueingOffline`).
+    public func updateUserStatusQueueingOffline(
+        uid: String,
+        status: String,
+        substatus: String,
+        onLateFailure: @escaping @Sendable (Error) -> Void
+    ) async throws {
+        try await mergeQueueingOffline(
+            [
+                FirestoreKeys.User.status : status,
+                FirestoreKeys.User.substatus : substatus
+            ],
+            into: db.collection(FirestoreKeys.Collection.users).document(uid),
+            onLateFailure: onLateFailure
+        )
     }
-    
+
     /// Counts one trip to the tip jar, and hands back the new total.
     ///
     /// An increment rather than a write of `current + 1`: the count also lives
@@ -316,11 +380,22 @@ final class DatabaseManager: @unchecked Sendable {
 
     /// Rewrites the message of an answer already given without it counting as
     /// a new one: the availability is left alone and the push fan-out skips it.
-    public func quietlyUpdateBoredRequestResponse(requestID: String, uid: String, substatus: String) async throws {
-        try await boredRequestRef(requestID).setData([
-            FirestoreKeys.BoredRequest.substatusField(forUID: uid) : substatus,
-            FirestoreKeys.BoredRequest.quietEditField(forUID: uid) : true
-        ], merge: true)
+    /// Only the explicit clean-up uses this, so it doesn't hang while offline
+    /// (see `mergeQueueingOffline`).
+    public func quietlyUpdateBoredRequestResponse(
+        requestID: String,
+        uid: String,
+        substatus: String,
+        onLateFailure: @escaping @Sendable (Error) -> Void
+    ) async throws {
+        try await mergeQueueingOffline(
+            [
+                FirestoreKeys.BoredRequest.substatusField(forUID: uid) : substatus,
+                FirestoreKeys.BoredRequest.quietEditField(forUID: uid) : true
+            ],
+            into: boredRequestRef(requestID),
+            onLateFailure: onLateFailure
+        )
     }
 
     // MARK: - Friend Groups

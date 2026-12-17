@@ -4,11 +4,10 @@
 //
 //  The availability half of an answer to a bored request.
 //
-//  Firestore stores it as a free-form string, and the three original values
-//  were spelled out by hand at every site that read or wrote one. They're
-//  collected here because there's now a fourth: a reply that arrived without a
-//  category at all, which is what a custom message is when someone didn't say
-//  whether they're actually free.
+//  Firestore stores it as a free-form string, and the values were spelled out
+//  by hand at every site that read or wrote one. They're collected here so
+//  they can't drift. Every reply picks one of the three traffic lights, even a
+//  message you write yourself, so the sender always knows where they stand.
 //
 
 import SwiftUI
@@ -17,8 +16,6 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
     case available = "available"
     case busy = "busy"
     case notAvailable = "not available"
-    /// Replied with a message, but didn't say whether they're free.
-    case uncategorized = "custom"
     /// Got an explicit-only request with explicit mode off and passed on it
     /// without looking. Only reachable from that request's prompt, never
     /// picked from a list.
@@ -30,13 +27,10 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
     /// it's the absence of one, and it can't be chosen.
     static let noResponse = "no response"
 
-    /// The three that have their own list of canned messages. `uncategorized`
-    /// is reachable only by writing your own, so it has no preset screen.
+    /// The three you can pick: the tabs on the reply editor and the choices in
+    /// the reply menu. Everything but `optedOut`, which you can only get to by
+    /// passing on an explicit-only request.
     static let presetCategories: [BoredResponseCategory] = [.available, .busy, .notAvailable]
-
-    /// The choices on the custom reply screen. Everything but `optedOut`,
-    /// which you can only get to by passing on an explicit-only request.
-    static let customCategories: [BoredResponseCategory] = presetCategories + [.uncategorized]
 
     /// Sent back to the sender, one at a time and at random, when someone
     /// without explicit mode passes on their explicit-only request. Clean on
@@ -64,9 +58,6 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "checkmark.circle"
         case .busy: "questionmark.circle"
         case .notAvailable: "xmark.circle"
-        // Not a traffic light, because it isn't one: this reply never picked a
-        // colour, so it gets its own.
-        case .uncategorized: "pencil.circle"
         case .optedOut: "xmark.shield"
         }
     }
@@ -78,7 +69,6 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "checkmark"
         case .busy: "questionmark"
         case .notAvailable: "xmark"
-        case .uncategorized: "pencil"
         case .optedOut: "xmark.shield"
         }
     }
@@ -88,8 +78,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: .green
         case .busy: .wtmDarkYellow
         case .notAvailable: .red
-        case .uncategorized: .purple
-        case .optedOut: .pink
+        case .optedOut: .purple
         }
     }
 
@@ -99,18 +88,16 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "yeah, i'm free"
         case .busy: "mmm, maybe?"
         case .notAvailable: "no, i'm not free"
-        case .uncategorized: "no comment"
         case .optedOut: "not my thing"
         }
     }
 
-    /// Wording for the compact category picker on the custom reply screen.
+    /// Wording for the tabs along the top of the reply editor.
     var shortLabel: String {
         switch self {
         case .available: "free"
         case .busy: "maybe"
         case .notAvailable: "nope"
-        case .uncategorized: "custom"
         case .optedOut: "opted out"
         }
     }
@@ -119,9 +106,8 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
     var headline: String {
         switch self {
         case .available: "you are available"
-        case .busy: "you are busy"
-        case .notAvailable: "you are not available"
-        case .uncategorized: "custom response"
+        case .busy: "you are tentative"
+        case .notAvailable: "you are busy"
         case .optedOut: "doesn't want any part of this"
         }
     }
@@ -134,7 +120,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "count me in!"
         case .busy: "might be busy today"
         case .notAvailable: "stop talking to me"
-        case .uncategorized, .optedOut: ""
+        case .optedOut: ""
         }
     }
 
@@ -165,7 +151,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
                 "hearing from you ruined my day", "i'm washing my hair",
                 "pretending i didn't see this", "joe"
             ]
-        case .uncategorized, .optedOut:
+        case .optedOut:
             []
         }
     }
@@ -190,7 +176,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
                 "hell no", "fuck you", "get your ass out of my dms", "pissing me off",
                 "up yours", "not a chance in hell", "eat shit", "fuck off, i'm busy"
             ]
-        case .uncategorized, .optedOut:
+        case .optedOut:
             []
         }
     }

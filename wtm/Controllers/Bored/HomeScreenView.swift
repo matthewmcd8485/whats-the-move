@@ -11,8 +11,8 @@ struct HomeScreenView: View {
 
     @State private var showNoRecipientsAlert = false
     @State private var showTimeoutAlert = false
-    @State private var showNewVersionAlert = false
-    @State private var newVersionString = ""
+    /// Set when Remote Config reports a newer App Store version than this build.
+    @State private var newVersionString: String?
 
     var body: some View {
         GeometryReader { proxy in
@@ -34,7 +34,18 @@ struct HomeScreenView: View {
                         .clipShape(Circle())
                 }
                 .position(x: proxy.size.width / 2, y: proxy.size.height / 2 + 55)
+
+                // Centered vertically between the bottom of the 275pt bored button
+                // (center + half its height) and the bottom of the safe area,
+                // which is the top of the tab bar.
+                if let newVersionString {
+                    let buttonBottom = proxy.size.height / 2 + 55 + 137.5
+                    updateAvailableButton(version: newVersionString)
+                        .position(x: proxy.size.width / 2, y: (buttonBottom + proxy.size.height) / 2)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeInOut(duration: 0.4), value: newVersionString)
         }
         .toolbar(.hidden, for: .navigationBar)
         .task { await checkForNewRelease() }
@@ -50,18 +61,31 @@ struct HomeScreenView: View {
             message: "you're still in timeout from when you sent a mass notification to all of your friends. \n\nwe understand how sad and lonely you must be. but if your friends actually cared about you, we wouldn't be in this predicament, would we?\n\nthink about that while you wait until your timeout is over.",
             actions: [WTMAlertAction("yeah, i'm sad and lonely", style: .primary)]
         )
-        .wtmAlert(
-            "new version available",
-            isPresented: $showNewVersionAlert,
-            message: "\"wtm?\" v\(newVersionString) is now available on the app store. please visit the app store to update it!",
-            actions: [
-                WTMAlertAction("ok, bet", style: .primary) {
-                    guard let url = URL(string: "https://apps.apple.com/us/app/whats-the-move/id1574130925") else { return }
-                    UIApplication.shared.open(url)
-                },
-                WTMAlertAction(ExplicitMode.flair("no, screw you", "no, fuck you"))
-            ]
-        )
+    }
+
+    /// White pill that links to the App Store listing.
+    private func updateAvailableButton(version: String) -> some View {
+        Button {
+            guard let url = URL(string: "https://apps.apple.com/us/app/whats-the-move/id1574130925") else { return }
+            UIApplication.shared.open(url)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.down.circle")
+                    .symbolRenderingMode(.hierarchical)
+                Text("v\(version) is out. tap to update")
+            }
+            .font(.wtmBold(18, relativeTo: .headline))
+            // Inverted from the bored button (white fill, dark blue text) so the
+            // two don't read as one blob. `darkBlueOnLight` is the same in both
+            // appearances, so this contrast holds in dark mode too.
+            .foregroundStyle(Color.wtmDarkBlue)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Capsule().fill(.white))
+            .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("version \(version) is available. tap to open the app store")
     }
 
     private func handleBoredTap() {
@@ -80,7 +104,7 @@ struct HomeScreenView: View {
         onBoredTapped()
     }
 
-    /// Offers the App Store when a newer version has been published.
+    /// Shows the update pill when a newer version has been published.
     ///
     /// The fetch is the point. This used to read `configValue` straight off
     /// `RemoteConfig.remoteConfig()` without ever fetching, and nothing else in
@@ -90,11 +114,16 @@ struct HomeScreenView: View {
     /// never appear at all.
     private func checkForNewRelease() async {
         let config = RemoteConfig.remoteConfig()
+        #if DEBUG
+        // Debug builds skip the 12-hour throttle so console changes show up on
+        // the next launch instead of half a day later.
+        let settings = RemoteConfigSettings()
+        settings.minimumFetchInterval = 0
+        config.configSettings = settings
+        #endif
         do {
-            // Respects the default 12-hour minimum interval, so this is at most
-            // one request per launch and usually zero. Lower
-            // `minimumFetchInterval` on a debug build if you need to see a
-            // change immediately.
+            // Release builds keep the default 12-hour minimum interval, so this
+            // is at most one request per launch and usually zero.
             _ = try await config.fetchAndActivate()
         } catch {
             Log.ui.error("couldn't fetch remote config: \(error.localizedDescription, privacy: .public)")
@@ -106,7 +135,6 @@ struct HomeScreenView: View {
               UIApplication.appVersion().compare(latestVersion, options: .numeric) == .orderedAscending else { return }
 
         newVersionString = latestVersion
-        showNewVersionAlert = true
     }
 }
 

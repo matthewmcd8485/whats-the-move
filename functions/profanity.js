@@ -66,6 +66,33 @@ function containsProfanity(text) {
 }
 
 /**
+ * The explicit canned substatuses, lowercased. Must match
+ * `Status.explicitSubstatuses` in the app. Most of them have no blocked word
+ * in them, so the word list alone lets them through.
+ */
+const EXPLICIT_PRESETS = new Set([
+  // available
+  "down bad, taking applications", "bored enough to text my ex", "will third wheel for food",
+  "dtf (down to function)", "free and making bad choices", "single and ready to fuck up",
+  // busy
+  "maybe, if you're paying", "only if my ex isn't coming", "might ghost. no promises.",
+  "hungover and full of regret", "busy disappointing my parents", "faking having my shit together",
+  // do not disturb
+  "busy ignoring you specifically", "i'd rather eat glass", "dead inside, try never",
+  "blocked you in my heart", "touch grass, not my phone", "go fuck yourself, respectfully",
+]);
+
+/**
+ * Whether someone with explicit mode off shouldn't see `text`. Mirrors
+ * `ExplicitMode.isExplicit` in the app: a blocked word, or one of the explicit
+ * canned substatuses (matched the way `Status.isExplicitPreset` does).
+ */
+function isExplicit(text) {
+  if (typeof text !== "string") return false;
+  return EXPLICIT_PRESETS.has(text.trim().toLowerCase()) || containsProfanity(text);
+}
+
+/**
  * Whether a handle has anything on the blocked list in it, however it's
  * disguised. Mirrors `ProfanityManager.handleContainsProfanity` in the app:
  * the pieces between separators and digits, the whole thing with separators
@@ -113,4 +140,4 @@ function handleContainsProfanity(handle) {
   );
 }
 
-module.exports = { containsProfanity, handleContainsProfanity };
+module.exports = { containsProfanity, isExplicit, handleContainsProfanity };

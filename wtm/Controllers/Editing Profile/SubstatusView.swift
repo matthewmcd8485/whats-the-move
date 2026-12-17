@@ -2,9 +2,11 @@
 //  SubstatusView.swift
 //  wtm?
 //
-//  The second step of editing your status: either a canned substatus for the
-//  traffic light you picked, or one you write yourself. Laid out like the
-//  response editors on the requests tab so the two flows read as one family.
+//  The second step of editing your status. One screen with a tab for each
+//  traffic light; each tab lists its canned substatuses under a "write your
+//  own..." row. The big buttons on the screen before just open this one on
+//  the matching tab. Laid out like the reply editor on the requests tab so
+//  the two flows read as one family.
 //
 
 import SwiftUI
@@ -42,7 +44,7 @@ struct StatusSymbol: View {
     }
 }
 
-/// The icon-and-title heading both status screens share.
+/// The icon-and-title heading the status editor uses.
 struct StatusHeading: View {
     let status: Status
 
@@ -53,6 +55,13 @@ struct StatusHeading: View {
             Text(status.headline)
                 .font(.wtmBold(28, relativeTo: .title))
                 .foregroundStyle(Color.wtmDarkBlue)
+                // Wraps to a second line before it shrinks, and shrinks
+                // before it truncates. Fixed vertically so a short screen
+                // (the outer iPhone Duo display, with the keyboard up) can't
+                // squeeze it back down to one cut-off line.
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.numericText())
                 .accessibilityAddTraits(.isHeader)
         }
@@ -62,141 +71,71 @@ struct StatusHeading: View {
     }
 }
 
-// MARK: - Preset substatus
+// MARK: - Status editor
 
+/// Pick a traffic light from the tabs along the top, then a canned substatus
+/// for it or one you write yourself. Whatever you write goes under the tab
+/// that's showing when you save it.
 struct SubstatusView: View {
     @Environment(\.explicitMode) private var explicit
-    let status: Status
-    /// Called once the substatus has been saved, so the caller can unwind the
+    /// Called once the status has been saved, so the caller can unwind the
     /// whole editing flow rather than popping a single screen.
     var onFinished: () -> Void = {}
 
+    /// The tab showing. Starts on whichever big button opened the screen.
+    @State private var status: Status
+    /// Kept if the alert is cancelled, so reopening it picks up the draft.
+    @State private var message = ""
+    @State private var isWritingOwn = false
     @State private var isSaving = false
     @State private var saveFailed = false
+    @State private var showProfanityWarning = false
+    @State private var explicitSaveFailed = false
+
+    init(status: Status, onFinished: @escaping () -> Void = {}) {
+        _status = State(initialValue: status)
+        self.onFinished = onFinished
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             StatusHeading(status: status)
 
-            Text((explicit ? "pick a substatus. it won't fix your personality, but it's a start." : "pick a substatus to further personalize your rather lame profile."))
+            Text((explicit ? "pick a substatus or write your own. it won't fix your personality, but it's a start." : "pick a substatus or write your own to further personalize your rather lame profile."))
                 .font(.wtmSubtitle)
                 .foregroundStyle(Color.wtmSecondaryLabel)
+                // Wraps instead of being squeezed to one truncated line
+                // when the screen is short.
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, WTMLayout.sideMargin)
                 .padding(.top, 8)
 
-            List(status.substatuses, id: \.self) { substatus in
-                Button {
-                    save(substatus)
-                } label: {
-                    HStack {
-                        Text(substatus)
-                            .font(.wtmRegular(18, relativeTo: .body))
-                            .foregroundStyle(Color.wtmDarkBlue)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.gray)
-                    }
-                    .frame(minHeight: 40)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.wtmBackground)
-                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
-            }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .padding(.top, 8)
+            statusTabs
+                .padding(.horizontal, WTMLayout.sideMargin)
+                .padding(.top, 20)
+
+            list
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.wtmBackground)
-        // Block a second tap while the write is in flight; the old version let
-        // you queue up several.
+        // Block a second tap while the write is in flight.
         .disabled(isSaving)
         .tint(.wtmDarkBlue)
         .wtmAlert(
-            "couldn't save",
-            isPresented: $saveFailed,
-            message: ExplicitMode.flair("we couldn't update your status. please try again.", "your status didn't save. the universe read it and said no. try again.")
+            "write your own",
+            systemImage: "pencil",
+            isPresented: $isWritingOwn,
+            message: "it'll show up under \(status.shortLabel).",
+            textField: WTMAlertTextField(
+                "say something",
+                text: $message,
+                characterLimit: WriteYourOwnRow.characterLimit
+            ),
+            actions: [
+                WTMAlertAction("save it", style: .primary) { saveOwn() },
+                WTMAlertAction("cancel")
+            ]
         )
-    }
-
-    private func save(_ substatus: String) {
-        isSaving = true
-        Task {
-            defer { isSaving = false }
-            do {
-                try await StatusEditing.save(status, substatus: substatus)
-                onFinished()
-            } catch {
-                Log.database.error("Failed to update status: \(error.localizedDescription, privacy: .public)")
-                saveFailed = true
-            }
-        }
-    }
-}
-
-// MARK: - Custom status
-
-/// Write your own status, then pick a traffic light for it — or leave it on
-/// the purple "no category", which is `Status.custom`.
-struct CustomStatusView: View {
-    var onFinished: () -> Void = {}
-
-    @State private var status: Status = .custom
-    @State private var message = ""
-    @State private var isSaving = false
-    @State private var saveFailed = false
-    @State private var showProfanityWarning = false
-    @State private var explicitSaveFailed = false
-    @FocusState private var isWriting: Bool
-
-    /// Matches the custom response limit, and keeps it inside the status pill.
-    private static let characterLimit = 50
-
-    private var trimmedMessage: String {
-        message.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var body: some View {
-        ZStack {
-            // Bottom layer, so a tap on any empty part of the screen puts the
-            // keyboard away.
-            Color.wtmBackground
-                .ignoresSafeArea()
-                .contentShape(.rect)
-                .onTapGesture { isWriting = false }
-
-            VStack(alignment: .leading, spacing: 0) {
-                StatusHeading(status: status)
-
-                Text(ExplicitMode.isOn ? "say whatever the hell you want, then pick how free you are." : "say whatever you want, then pick how free you are.")
-                    .font(.wtmSubtitle)
-                    .foregroundStyle(Color.wtmSecondaryLabel)
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 8)
-
-                statusPicker
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 20)
-
-                messageField
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 20)
-
-                PrimaryActionButton(title: "save it") { save() }
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 20)
-                    .opacity(trimmedMessage.isEmpty ? 0.4 : 1)
-                    .disabled(trimmedMessage.isEmpty)
-
-                Spacer()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .disabled(isSaving)
-        .tint(.wtmDarkBlue)
         .wtmAlert(
             "ok, potty mouth",
             isPresented: $showProfanityWarning,
@@ -216,10 +155,11 @@ struct CustomStatusView: View {
             isPresented: $saveFailed,
             message: ExplicitMode.flair("we couldn't update your status. please try again.", "your status didn't save. the universe read it and said no. try again.")
         )
-        .onAppear { isWriting = true }
     }
 
-    private var statusPicker: some View {
+    // MARK: Tabs
+
+    private var statusTabs: some View {
         HStack(spacing: 8) {
             ForEach(Status.allCases) { option in
                 let color = Color(option.iconColorName)
@@ -256,52 +196,67 @@ struct CustomStatusView: View {
         .animation(.snappy(duration: 0.2), value: status)
     }
 
-    private var messageField: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            TextField("say something", text: $message, axis: .vertical)
-                .font(.wtmRegular(18, relativeTo: .body))
-                .foregroundStyle(Color.wtmDarkBlue)
-                .tint(Color.wtmDarkBlue)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .lineLimit(1...3)
-                .focused($isWriting)
-                .submitLabel(.done)
-                .onSubmit { save() }
-                .padding(14)
-                .background(Color.wtmGroupedCard, in: RoundedRectangle(cornerRadius: WTMLayout.cornerRadius))
-                .onChange(of: message) { _, newValue in
-                    if newValue.count > Self.characterLimit {
-                        message = String(newValue.prefix(Self.characterLimit))
-                    }
-                }
+    // MARK: List
 
-            Text("\(message.count)/\(Self.characterLimit)")
-                .font(.wtmFootnote)
-                .foregroundStyle(
-                    message.count >= Self.characterLimit ? Color.wtmDarkRed : Color.wtmSecondaryLabel
-                )
-                .monospacedDigit()
+    /// "Write your own..." first, so it's never scrolled out of reach, then
+    /// this tab's canned substatuses. Tapping a canned one saves it straight
+    /// away.
+    private var list: some View {
+        List {
+            WriteYourOwnRow { isWritingOwn = true }
+            .listRowBackground(Color.wtmBackground)
+            .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+
+            ForEach(status.offeredSubstatuses(explicit: explicit), id: \.self) { substatus in
+                Button {
+                    commit(substatus)
+                } label: {
+                    HStack {
+                        Text(substatus)
+                            .font(.wtmRegular(18, relativeTo: .body))
+                            .foregroundStyle(Color.wtmDarkBlue)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.gray)
+                    }
+                    .frame(minHeight: 40)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.wtmBackground)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+            }
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .padding(.top, 8)
     }
 
-    private func save() {
-        let text = trimmedMessage
-        guard !text.isEmpty, !isSaving else { return }
+    // MARK: Saving
 
-        // Same rule as custom responses: explicit mode is the opt-out.
-        if !ExplicitMode.isOn,
-           ProfanityManager.shared.checkForProfanity(in: text) {
+    private func saveOwn() {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        // Same rule as written replies: explicit mode is the opt-out.
+        if !ExplicitMode.isOn, ExplicitMode.isExplicit(text) {
             showProfanityWarning = true
             return
         }
 
-        isWriting = false
+        commit(text)
+    }
+
+    /// Saves `substatus` under whichever tab is showing.
+    private func commit(_ substatus: String) {
+        guard !isSaving else { return }
         isSaving = true
+        let status = status
         Task {
             defer { isSaving = false }
             do {
-                try await StatusEditing.save(status, substatus: text)
+                try await StatusEditing.save(status, substatus: substatus)
                 onFinished()
             } catch {
                 Log.database.error("Failed to update status: \(error.localizedDescription, privacy: .public)")
@@ -318,7 +273,7 @@ struct CustomStatusView: View {
             do {
                 try await ExplicitMode.set(true)
                 isSaving = false
-                save()
+                saveOwn()
             } catch {
                 isSaving = false
                 Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
@@ -331,11 +286,5 @@ struct CustomStatusView: View {
 #Preview {
     NavigationStack {
         SubstatusView(status: .available)
-    }
-}
-
-#Preview("Custom") {
-    NavigationStack {
-        CustomStatusView()
     }
 }

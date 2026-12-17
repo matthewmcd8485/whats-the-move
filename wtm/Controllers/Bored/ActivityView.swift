@@ -21,21 +21,43 @@ struct ActivityView: View {
             scrolls: false
         ) {
             ScrollView {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    // Driven straight off the enum now, so the labels, images
-                    // and cases can't drift out of alignment.
-                    ForEach(NotificationTitle.offered(explicit: explicit)) { mood in
-                        Button {
-                            onSelect(mood)
-                        } label: {
-                            tile(mood: mood)
-                        }
-                        .buttonStyle(.plain)
+                // Driven straight off the enum now, so the labels, images
+                // and cases can't drift out of alignment.
+                let offered = NotificationTitle.offered(explicit: explicit)
+                let regular = offered.filter { !$0.isExplicitOnly }
+                let explicitOnly = offered.filter(\.isExplicitOnly)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    grid(regular)
+
+                    // Explicit-only activities get their own section at the
+                    // bottom so they don't sit mixed in with the tame ones.
+                    if !explicitOnly.isEmpty {
+                        Text("the naughty stuff")
+                            .font(.wtmBold(13, relativeTo: .caption))
+                            .foregroundStyle(Color.wtmSecondaryLabel)
+                            .padding(.top, 12)
+                            .accessibilityAddTraits(.isHeader)
+
+                        grid(explicitOnly)
                     }
                 }
                 .padding(.horizontal, WTMLayout.sideMargin)
                 .padding(.top, 16)
                 .padding(.bottom, 24)
+            }
+        }
+    }
+
+    private func grid(_ moods: [NotificationTitle]) -> some View {
+        LazyVGrid(columns: columns, spacing: 12) {
+            ForEach(moods) { mood in
+                Button {
+                    onSelect(mood)
+                } label: {
+                    tile(mood: mood)
+                }
+                .buttonStyle(.plain)
             }
         }
     }

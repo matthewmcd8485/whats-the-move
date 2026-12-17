@@ -133,7 +133,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate, MessagingDelegate {
         static let available = "wtm.boredResponse.available"
         static let busy = "wtm.boredResponse.busy"
         static let notAvailable = "wtm.boredResponse.notAvailable"
-        static let reply = "wtm.boredResponse.reply"
 
         /// The category each one-tap button answers with.
         static func category(forActionIdentifier identifier: String) -> BoredResponseCategory? {
@@ -147,22 +146,31 @@ class AppDelegate: UIResponder, UIApplicationDelegate, MessagingDelegate {
     }
 
     private func registerNotificationCategories() {
-        let availableAction = UNNotificationAction(identifier: BoredPushAction.available, title: "count me in!", options: .foreground)
-        let busyAction = UNNotificationAction(identifier: BoredPushAction.busy, title: "might be busy today", options: .foreground)
-        let notAvailableAction = UNNotificationAction(identifier: BoredPushAction.notAvailable, title: "stop talking to me", options: .foreground)
-        // The one action that doesn't open the app. Typing a message is the
-        // point of a quick reply, so it's answered in place; the three buttons
-        // above open the request so you can see where your answer landed.
-        let replyAction = UNTextInputNotificationAction(
-            identifier: BoredPushAction.reply,
-            title: "custom",
-            options: [],
-            textInputButtonTitle: "send",
-            textInputPlaceholder: "say something"
+        // Icons mirror the in-app response symbols so the push matches the app.
+        let availableAction = UNNotificationAction(
+            identifier: BoredPushAction.available,
+            title: "count me in!",
+            options: .foreground,
+            icon: UNNotificationActionIcon(systemImageName: BoredResponseCategory.available.iconName)
         )
+        let busyAction = UNNotificationAction(
+            identifier: BoredPushAction.busy,
+            title: "might be busy today",
+            options: .foreground,
+            icon: UNNotificationActionIcon(systemImageName: BoredResponseCategory.busy.iconName)
+        )
+        let notAvailableAction = UNNotificationAction(
+            identifier: BoredPushAction.notAvailable,
+            title: "stop talking to me",
+            options: .foreground,
+            icon: UNNotificationActionIcon(systemImageName: BoredResponseCategory.notAvailable.iconName)
+        )
+        // No typed reply: every answer picks a traffic light, and a message
+        // typed into the banner would have no colour to go under. Writing
+        // your own is one tap away inside the request, under each colour.
         let someoneIsBoredCategory = UNNotificationCategory(
             identifier: BoredPushAction.category,
-            actions: [availableAction, busyAction, notAvailableAction, replyAction],
+            actions: [availableAction, busyAction, notAvailableAction],
             intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: "",
             options: .customDismissAction
@@ -213,32 +221,6 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                 DeepLinkRouter.shared.open(groupID: target.groupID, requestID: target.requestID)
             }
             completionHandler()
-
-        case BoredPushAction.reply:
-            let typed = (response as? UNTextInputNotificationResponse)?
-                .userText
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard let target, !typed.isEmpty else {
-                completionHandler()
-                return
-            }
-            // A typed message says nothing about whether you're free, so it
-            // goes in uncategorized rather than being assumed to mean "yes".
-            // The app may have been woken purely to run this, so the write has
-            // to finish before we report back or the system can suspend us
-            // mid-flight.
-            Log.push.info("Bored push answered with a custom message")
-            // There's no screen to warn on here, so with explicit mode off the
-            // blocked words are starred out rather than the reply refused.
-            let message = ExplicitMode.isOn ? typed : ProfanityManager.shared.censored(typed)
-            let choice = BoredResponseChoice(
-                status: BoredResponseCategory.uncategorized.rawValue,
-                substatus: message
-            )
-            Task {
-                await Self.submit(choice, to: target)
-                completionHandler()
-            }
 
         default:
             guard let category = BoredPushAction.category(forActionIdentifier: response.actionIdentifier),

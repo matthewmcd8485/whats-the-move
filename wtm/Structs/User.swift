@@ -50,12 +50,7 @@ struct User: Codable {
         case tips = "Tips"
         case handle = "Handle"
     }
-    
-    /// Read but never written back through `Codable`, so it stays out of
-    /// `CodingKeys` and the synthesized encoder.
-    private enum StatusFlagKeys: String, CodingKey {
-        case customStatus = "Custom Status"
-    }
+
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -63,16 +58,7 @@ struct User: Codable {
         self.phoneNumber = try container.decode(String.self, forKey: .phoneNumber)
         self.uid = try container.decode(String.self, forKey: .uid)
         self.fcmToken = try container.decode(String.self, forKey: .fcmToken)
-        // A custom status is stored as "busy" for older builds' sake, with a
-        // flag beside it; fold the two back into "custom" here so nothing
-        // downstream has to know about the workaround.
-        let storedStatus = try container.decode(String.self, forKey: .status)
-        let flags = try decoder.container(keyedBy: StatusFlagKeys.self)
-        let isCustom = (try? flags.decode(Bool.self, forKey: .customStatus)) ?? false
-        // Only honoured alongside the "busy" stand-in: an older build on a
-        // second device writes `Status` without clearing the flag, and its
-        // choice should win.
-        self.status = isCustom && storedStatus == Status.busy.rawValue ? Status.custom.rawValue : storedStatus
+        self.status = try container.decode(String.self, forKey: .status)
         self.substatus = try container.decode(String.self, forKey: .substatus)
         self.profileImageURL = (try? container.decode(String.self, forKey: .profileImageURL)) ?? "no url"
         self.joinedTime = try container.decode(String.self, forKey: .joinedTime)

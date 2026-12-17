@@ -38,17 +38,33 @@ struct SwooshView: View {
             Color("backgroundColors").ignoresSafeArea()
 
             VStack(spacing: 0) {
-                Text(titleText)
-                    .font(.custom("SuperBasic-Bold", size: 48))
-                    .foregroundStyle(Color("darkBlueOnLight"))
-                    .padding(.top, 41)
+                // Both lines are keyed on their copy so a change swaps the
+                // whole line: the old one drifts up and blurs out while the
+                // new one rises into place. The ZStacks let the two overlap
+                // mid-swap instead of stacking, and their heights ease to fit
+                // the new line count.
+                ZStack(alignment: .top) {
+                    Text(titleText)
+                        .font(.custom("SuperBasic-Bold", size: 48))
+                        .foregroundStyle(Color("darkBlueOnLight"))
+                        .id(titleText)
+                        .transition(.textSwap)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 41)
 
-                Text(subtitleText)
-                    .font(.custom("SuperBasic-Regular", size: 20))
-                    .foregroundStyle(Color("secondaryLabelColors"))
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 8)
-                    .padding(.horizontal, 16)
+                ZStack(alignment: .top) {
+                    Text(subtitleText)
+                        .font(.custom("SuperBasic-Regular", size: 20))
+                        .foregroundStyle(Color("secondaryLabelColors"))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(subtitleText)
+                        .transition(.textSwap)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
+                .padding(.horizontal, 16)
 
                 Spacer()
 
@@ -215,8 +231,13 @@ struct SwooshView: View {
     @MainActor
     private func finishUp() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            titleText = "done!"
-            subtitleText = ExplicitMode.flair("your boredom might be cured", "your boredom might be cured. no promises, your friends kind of suck.")
+            withAnimation(.smooth(duration: 0.5)) {
+                titleText = "done!"
+            }
+            // A beat behind the title so the two don't land as one jolt.
+            withAnimation(.smooth(duration: 0.5).delay(0.12)) {
+                subtitleText = ExplicitMode.flair("your boredom might be cured", "your boredom might be cured. no promises, your friends kind of suck.")
+            }
             // The transition needs an animation in scope to run; the draw-on
             // effect supplies its own stroke timing within it.
             withAnimation { didFinish = true }
@@ -225,6 +246,38 @@ struct SwooshView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
             onFinished()
         }
+    }
+}
+
+private extension AnyTransition {
+    /// The old text drifts up and blurs out; the new text rises in from just
+    /// below and sharpens.
+    static var textSwap: AnyTransition {
+        .asymmetric(
+            insertion: .modifier(
+                active: TextSwapEffect(offset: 10, blur: 6, opacity: 0),
+                identity: TextSwapEffect(offset: 0, blur: 0, opacity: 1)
+            ),
+            removal: .modifier(
+                active: TextSwapEffect(offset: -10, blur: 6, opacity: 0),
+                identity: TextSwapEffect(offset: 0, blur: 0, opacity: 1)
+            )
+        )
+    }
+}
+
+/// The in-between states of a text swap: nudged vertically, blurred and
+/// faded.
+private struct TextSwapEffect: ViewModifier {
+    let offset: CGFloat
+    let blur: CGFloat
+    let opacity: Double
+
+    func body(content: Content) -> some View {
+        content
+            .offset(y: offset)
+            .blur(radius: blur)
+            .opacity(opacity)
     }
 }
 

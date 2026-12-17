@@ -26,8 +26,8 @@ enum ProfileRoute: Hashable {
     case about
     case deleteAccount
     case editStatus
+    /// The status editor, opened on this status's tab.
     case substatus(Status)
-    case customStatus
     case editPicture
     case editHandle
 }
@@ -73,17 +73,14 @@ struct ProfileTabView: View {
             // The status itself isn't persisted until a substatus is chosen and
             // the write succeeds — otherwise backing out of the substatus list
             // left the local status out of step with Firestore.
-            // The purple custom row has no canned list, so it goes straight to
-            // writing your own.
+            // Each big button opens the same editor, on its own tab.
             EditStatusView(onSelect: { status in
-                path.append(status == .custom ? .customStatus : .substatus(status))
+                path.append(.substatus(status))
             })
         case .substatus(let status):
             // Saving a substatus completes the whole edit, so unwind to the
             // profile rather than stepping back one screen at a time.
             SubstatusView(status: status, onFinished: { path.removeAll() })
-        case .customStatus:
-            CustomStatusView(onFinished: { path.removeAll() })
         case .editPicture:
             PictureEditView(onSaved: { path.removeLast() })
         case .editHandle:

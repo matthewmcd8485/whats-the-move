@@ -47,7 +47,7 @@ const {
 } = require("firebase-functions/v2/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { logger } = require("firebase-functions/v2");
-const { containsProfanity } = require("./profanity");
+const { isExplicit: isExplicitText } = require("./profanity");
 const { normalizeHandle, handleProblem } = require("./handles");
 
 initializeApp();
@@ -542,7 +542,7 @@ exports.fanOutBoredResponse = onDocumentUpdated(
     // Explicit words only go to people who've opted into them. Everyone else
     // is told there's something to see, and sees it behind the app's
     // tap-to-reveal — so their copy leaves the words out of `data` too.
-    const isExplicit = containsProfanity(substatus);
+    const isExplicit = isExplicitText(substatus);
     const audiences = isExplicit
       ? [
           { tokens: tokens.filter((t) => explicitTokens.has(t)), body: `they said "${substatus}"`, substatus },

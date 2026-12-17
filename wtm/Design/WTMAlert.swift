@@ -63,11 +63,20 @@ struct WTMAlertTextField {
     let placeholder: String
     let text: Binding<String>
     let keyboardType: UIKeyboardType
+    /// Caps the text as it's typed and shows a running count under the
+    /// field. `nil` for no limit.
+    let characterLimit: Int?
 
-    init(_ placeholder: String, text: Binding<String>, keyboardType: UIKeyboardType = .default) {
+    init(
+        _ placeholder: String,
+        text: Binding<String>,
+        keyboardType: UIKeyboardType = .default,
+        characterLimit: Int? = nil
+    ) {
         self.placeholder = placeholder
         self.text = text
         self.keyboardType = keyboardType
+        self.characterLimit = characterLimit
     }
 }
 
@@ -384,22 +393,38 @@ private struct WTMAlertCard: View {
     }
 
     private func textField(_ field: WTMAlertTextField) -> some View {
-        TextField(field.placeholder, text: $text)
-            .font(.wtmRegular(17, relativeTo: .body))
-            .keyboardType(field.keyboardType)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .focused($isFieldFocused)
-            .padding(.horizontal, 18)
-            .frame(minHeight: 48)
-            .background(Color.primary.opacity(0.08), in: .capsule)
-            .onAppear {
-                text = field.text.wrappedValue
-                isFieldFocused = true
+        VStack(alignment: .trailing, spacing: 6) {
+            TextField(field.placeholder, text: $text)
+                .font(.wtmRegular(17, relativeTo: .body))
+                .keyboardType(field.keyboardType)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($isFieldFocused)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 48)
+                .background(Color.primary.opacity(0.08), in: .capsule)
+                .onAppear {
+                    text = field.text.wrappedValue
+                    isFieldFocused = true
+                }
+                .onChange(of: text) { _, newValue in
+                    // Trimmed as you type rather than refused on save, so
+                    // you see it stop instead of losing the end later.
+                    if let limit = field.characterLimit, newValue.count > limit {
+                        text = String(newValue.prefix(limit))
+                        return
+                    }
+                    field.text.wrappedValue = newValue
+                }
+
+            if let limit = field.characterLimit {
+                Text("\(text.count)/\(limit)")
+                    .font(.wtmFootnote)
+                    .foregroundStyle(text.count >= limit ? Color.wtmDarkRed : Color.wtmSecondaryLabel)
+                    .monospacedDigit()
+                    .padding(.horizontal, 12)
             }
-            .onChange(of: text) { _, newValue in
-                field.text.wrappedValue = newValue
-            }
+        }
     }
 
     @ViewBuilder

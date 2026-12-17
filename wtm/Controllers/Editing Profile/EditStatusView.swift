@@ -22,8 +22,7 @@ struct EditStatusView: View {
                     .foregroundStyle(Color.wtmSecondaryLabel)
                     .padding(.top, 8)
 
-                // Tightened so all four rows fit above the tab bar without
-                // scrolling now that custom has joined the traffic lights.
+                // Each row opens the status editor on its own tab.
                 VStack(spacing: 12) {
                     ForEach(Status.allCases) { status in
                         Button {

@@ -146,20 +146,23 @@ struct MyProfileView: View {
     @State private var draftName = ""
     @State private var errorTitle = ""
     @State private var showError = false
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                header
-                customizeSection
+        // Fits on one screen. Only when it can't (the largest text sizes, a
+        // short device) does it fall back to scrolling.
+        ViewThatFits(in: .vertical) {
+            content
+            ScrollView {
+                content
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
+        // Nothing on this page takes typing; the keyboard only ever comes up
+        // for the name alert, which handles it itself. Left to avoid it, the
+        // page squeezed and the photo slid down behind the alert.
+        .ignoresSafeArea(.keyboard)
         .background(Color.wtmBackground)
-        .scrollBounceBehavior(.basedOnSize)
-        // On the scroll view rather than inside it: a scroll view insets its
-        // content below the bar, and nothing the content does to its own safe
-        // area gets it back out again.
-        .ignoresSafeArea(edges: .top)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar {
             if let uid = SecureStorage.uid, let link = ProfileLink.url(forUID: uid) {
@@ -223,25 +226,77 @@ struct MyProfileView: View {
     /// is 60pt, which the sheet shrinks into the middle of a white tile.
     private static let appIcon = Image("AppIcon-Marketing")
 
-    // MARK: Header
+    // MARK: Layout
 
-    /// Your own picture, run full width and dissolved into the page, with
-    /// your name, stars and status on it.
-    ///
-    /// Its own view rather than the friend screen's: the two show different
-    /// facts and this one's status is tappable. Only the gradients are
-    /// shared, through `artworkBanner()`.
-    private var header: some View {
-        banner
-            .overlay(alignment: .bottomLeading) { caption }
+    /// The picture is a fixed height and fades out fully before the cards
+    /// start. Whatever room is left over goes below the cards rather than
+    /// into the picture.
+    private var content: some View {
+        VStack(spacing: 0) {
+            header
+            customizeCards
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, WTMLayout.sideMargin)
+                .padding(.top, 8)
+            Spacer(minLength: 16)
+        }
     }
 
+    // MARK: Header
+
+    /// Your picture with your name on it. Tapping anywhere on it opens the
+    /// picture editor, which is why there's no separate picture card.
+    private var header: some View {
+        Button(action: onEditPicture) {
+            HStack(alignment: .bottom) {
+                caption
+                Spacer(minLength: 12)
+                Image(systemName: "camera")
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(10)
+                    .background(.black.opacity(0.3), in: .circle)
+            }
+            .padding(.horizontal, WTMLayout.sideMargin)
+            // Kept above the fade so the white text stays on the photo.
+            .padding(.bottom, Self.fadeHeight + 8)
+            .frame(maxWidth: .infinity, minHeight: Self.headerHeight, alignment: .bottomLeading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .background(alignment: .bottom) {
+            banner
+                .mask {
+                    // Solid, then a fixed-height fade at the foot. A fixed
+                    // height rather than a share of the banner, so the fade
+                    // lands under the cards on every screen size.
+                    VStack(spacing: 0) {
+                        Color.black
+                        LinearGradient(
+                            colors: [.black, .clear],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: Self.fadeHeight)
+                    }
+                }
+                .ignoresSafeArea(edges: [.top, .horizontal])
+        }
+        .accessibilityLabel(model.profileImage == nil ? "add a picture" : "edit picture")
+    }
+
+    private static let fadeHeight: CGFloat = 64
+    /// Measured from under the toolbar; the picture also runs up behind the
+    /// status bar and toolbar, so it reads about 100pt taller than this.
+    /// Grows past it only when large text needs the room.
+    private static let headerHeight: CGFloat = 300
+
     /// Three layers: the blue floor, your picture once it's off the disk,
-    /// and the treatment over both.
+    /// and a dim over both.
     ///
-    /// Only the middle one ever changes. The gradients are drawn whether or
-    /// not there's a photo, so a picture arriving a moment after the screen
-    /// does cross-dissolves behind a treatment that doesn't move.
+    /// Only the middle one ever changes, so a picture arriving a moment
+    /// after the screen does cross-dissolves behind a dim that doesn't move.
     private var banner: some View {
         ZStack {
             Color.wtmDarkBlue
@@ -250,9 +305,7 @@ struct MyProfileView: View {
                 // The size comes from the clear layer, not from the picture.
                 // A `scaledToFill` image reports the size it grew to, and a
                 // frame around it takes the larger of that and what was
-                // proposed — so a square photo filling a 450pt-tall frame
-                // made the header 450pt *wide*, and the caption anchored to
-                // that, starting off the left of the screen.
+                // proposed, which pushes the whole header off screen.
                 Color.clear
                     .overlay {
                         Image(uiImage: image)
@@ -263,112 +316,161 @@ struct MyProfileView: View {
                     .transition(.opacity)
             }
 
-            ProfileBannerTreatment()
+            // A flat dim so bright photos don't fight the white caption,
+            // darker toward the bottom where the caption sits and at the top
+            // under the status bar and toolbar buttons.
+            LinearGradient(
+                stops: [
+                    .init(color: .black.opacity(0.45), location: 0),
+                    .init(color: .black.opacity(0.2), location: 0.3),
+                    .init(color: .black.opacity(0.25), location: 0.6),
+                    .init(color: .black.opacity(0.5), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
         }
-        .frame(height: Self.headerHeight)
         .clipped()
         .animation(.easeInOut(duration: 0.45), value: model.profileImage != nil)
     }
 
-    /// Taller than the caption needs so the picture reaches down the page.
-    /// It starts at the very top of the display, so the first ~60pt of this
-    /// sits behind the status bar and the settings button.
-    private static let headerHeight: CGFloat = 450
-
+    /// Name, stars and join date.
     private var caption: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Your name is the heading now — a 48pt "my profile" above a
-            // picture of you was saying what the tab bar already says.
+        VStack(alignment: .leading, spacing: 6) {
             Text(model.name.lowercased())
-                .font(.wtmBold(34, relativeTo: .largeTitle))
+                .font(.wtmBold(38, relativeTo: .largeTitle))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
+                .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
                 .accessibilityAddTraits(.isHeader)
-
-            // Tappable either way: your handle takes you to change it, and
-            // its absence is the nudge to pick one.
-            Button(action: onEditHandle) {
-                Text(model.handle.map(Handles.display) ?? "+ pick a handle")
-                    .font(.wtmRegular(17, relativeTo: .body))
-                    .foregroundStyle(.white.opacity(model.handle == nil ? 0.7 : 0.9))
-                    .lineLimit(1)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(model.handle.map { "handle \(Handles.display($0)). edit handle" } ?? "pick a handle")
 
             TipStarsView(count: model.tips, size: 17)
 
             Text("joined \(model.joined.lowercased())")
                 .font(.wtmThin(15, relativeTo: .subheadline))
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.white.opacity(0.9))
+                .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+        }
+    }
 
-            Button(action: onEditStatus) {
-                StatusPill(status: model.status, substatus: model.substatus)
+    // MARK: Cards
+
+    /// Full-width cards, one on top of the other. "Add a photo" only shows
+    /// up when there isn't one; once there is, the banner is the way in.
+    private var customizeCards: some View {
+        VStack(spacing: 14) {
+            card(
+                icon: model.status.iconName,
+                title: statusLine,
+                value: model.substatus.isEmpty ? model.status.displayTitle : model.substatus.lowercased(),
+                fill: Color(model.status.backgroundColorName),
+                ink: pairedInk,
+                accessibilityTitle: "status",
+                action: onEditStatus
+            )
+
+            if model.profileImage == nil {
+                card(
+                    icon: "camera",
+                    title: "picture",
+                    value: "add a photo",
+                    fill: .wtmGroupedCard,
+                    ink: .wtmCardSymbol,
+                    action: onEditPicture
+                )
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("current status \(model.status.rawValue), \(model.substatus). edit status")
-        }
-        .padding(.horizontal, WTMLayout.sideMargin)
-        // Sits above the fade, so the text stays on the dark part of the
-        // scrim and reads in both appearances.
-        .padding(.bottom, 170)
-    }
 
-    // MARK: Tiles
-
-    private var customizeSection: some View {
-        VStack(spacing: 16) {
-            Text("-- customize your profile --")
-                .font(.wtmThin(15, relativeTo: .subheadline))
-                .foregroundStyle(Color.wtmSecondaryLabel)
-                .frame(maxWidth: .infinity)
-
-            customizeTiles
-        }
-        .padding(.horizontal, WTMLayout.sideMargin)
-        // Clear of the fade rather than butted against it: the picture
-        // dissolves into the page, so starting the next thing right at the
-        // header's edge makes it look like it's still part of the gradient.
-        .padding(.top, 32)
-        .padding(.bottom, 24)
-    }
-
-    private var customizeTiles: some View {
-        HStack(alignment: .top, spacing: 12) {
-            tile(icon: "quote.bubble", title: "edit status", action: onEditStatus)
-            tile(icon: "camera.viewfinder", title: "edit picture", action: onEditPicture)
-            tile(icon: "keyboard.badge.ellipsis", title: "edit name") {
+            card(
+                icon: "character.cursor.ibeam",
+                title: "name",
+                value: model.name.lowercased(),
+                fill: .wtmBrightBlue,
+                ink: .white
+            ) {
                 draftName = ""
                 isEditingName = true
             }
-            tile(icon: "at", title: "edit handle", action: onEditHandle)
+
+            card(
+                icon: "at",
+                title: "handle",
+                value: model.handle.map(Handles.display) ?? "pick one",
+                fill: Color("lightPurpleOnLight"),
+                ink: pairedInk,
+                action: onEditHandle
+            )
         }
     }
 
-    private func tile(icon: String, title: String, action: @escaping () -> Void) -> some View {
+    /// Text colour for a card filled with one of the status-style colours.
+    ///
+    /// The colour's own dark half is the same hue as the fill, so it never
+    /// stands out far enough from it. Plain white on the muted dark-mode
+    /// fill and black on the pale light-mode one read clearly.
+    private var pairedInk: Color {
+        colorScheme == .dark ? .white : .black
+    }
+
+    /// Spelled out on the status card so it reads as a sentence about you.
+    private var statusLine: String {
+        switch model.status {
+        case .available: "you are currently available"
+        case .busy: "you are currently busy"
+        case .doNotDisturb: "you are currently on do not disturb"
+        }
+    }
+
+    /// A full-width coloured card: symbol, a small title over the current
+    /// value, and a pencil at the end.
+    private func card(
+        icon: String,
+        title: String,
+        value: String,
+        fill: Color,
+        ink: Color,
+        accessibilityTitle: String? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            HStack(spacing: 14) {
                 Image(systemName: icon)
-                    .font(.system(size: 42, weight: .regular))
-                    // Hierarchical, so each tile reads as one tinted object
-                    // with depth in it rather than a flat stamp — the same
-                    // treatment the response glyphs get.
                     .symbolRenderingMode(.hierarchical)
-                    // These sit on the plain background rather than on a
-                    // card, so they keep the bright blue in dark mode instead
-                    // of following the palette's light/dark swap.
-                    .foregroundStyle(Color.wtmBrightBlue)
-                    .frame(height: 50)
-                Text(title)
-                    .font(.wtmBold(15, relativeTo: .subheadline))
-                    .foregroundStyle(Color.wtmTertiaryLabel)
-                    .multilineTextAlignment(.center)
+                    .font(.system(size: 28, weight: .regular))
+                    .foregroundStyle(ink)
+                    .frame(width: 34)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.wtmRegular(14, relativeTo: .subheadline))
+                        .foregroundStyle(ink.opacity(0.85))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Text(value)
+                        .font(.wtmBold(20, relativeTo: .title3))
+                        .foregroundStyle(ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "pencil")
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(ink.opacity(0.8))
             }
-            .frame(maxWidth: .infinity)
-            .contentShape(.rect)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(fill, in: .rect(cornerRadius: WTMLayout.cardCornerRadius))
+            .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+            .contentShape(.rect(cornerRadius: WTMLayout.cardCornerRadius))
         }
         .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("edit \(accessibilityTitle ?? title), currently \(value)")
+        .accessibilityAddTraits(.isButton)
     }
 
     // MARK: Actions

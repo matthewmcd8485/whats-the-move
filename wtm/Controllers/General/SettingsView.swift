@@ -227,6 +227,12 @@ struct ExplicitModeSettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
+                Text("explicit mode")
+                    .font(.wtmLargeTitle)
+                    .foregroundStyle(Color.wtmDarkBlue)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
                 VStack(alignment: .leading, spacing: 8) {
                     explicitToggleRow
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -383,7 +389,7 @@ struct ExplicitCleanupView: View {
     }
 
     private var draftIsNaughty: Bool {
-        ProfanityManager.shared.checkForProfanity(in: trimmedDraft)
+        ExplicitMode.isExplicit(trimmedDraft)
     }
 
     private var canSave: Bool { !trimmedDraft.isEmpty && !draftIsNaughty && !isSaving }
@@ -413,7 +419,7 @@ struct ExplicitCleanupView: View {
                     .padding(.top, 24)
 
                     Button {
-                        finishItem(with: ProfanityManager.shared.censored(item.said))
+                        finishItem(with: ExplicitMode.starredOut(item.said))
                     } label: {
                         Text("just star it out")
                             .font(.wtmRegular(17, relativeTo: .body))
@@ -529,7 +535,18 @@ struct ExplicitCleanupView: View {
                     RoundedRectangle(cornerRadius: WTMLayout.cornerRadius)
                         .strokeBorder(draftIsNaughty ? Color.wtmDarkRed : .clear, lineWidth: 1.5)
                 }
-                .onChange(of: draft) { _, newValue in
+                .onChange(of: draft) { oldValue, newValue in
+                    // These rewrite a status or reply, so they stay on one
+                    // line too: return saves, pasted line breaks become spaces.
+                    if newValue.isReturnKeystroke(after: oldValue) {
+                        draft = oldValue
+                        if canSave { finishItem(with: trimmedDraft) }
+                        return
+                    }
+                    if newValue.contains(where: \.isNewline) {
+                        draft = newValue.flattenedToOneLine
+                        return
+                    }
                     if newValue.count > Self.characterLimit {
                         draft = String(newValue.prefix(Self.characterLimit))
                     }

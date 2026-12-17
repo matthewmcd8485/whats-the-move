@@ -342,6 +342,46 @@ struct PrimaryActionButton: View {
     }
 }
 
+// MARK: - Write your own
+
+/// The "write your own..." row at the top of the status and reply lists.
+///
+/// Looks and behaves like the canned rows around it. The writing itself
+/// happens in an alert the caller presents, so the list never changes under
+/// you.
+struct WriteYourOwnRow: View {
+    let action: () -> Void
+
+    /// Short enough to sit in a status pill and a notification banner whole.
+    static let characterLimit = 25
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: "pencil")
+                    .font(.system(size: 16, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.wtmDarkBlue)
+                Text("write your own...")
+                    .font(.wtmBold(18, relativeTo: .body))
+                    .foregroundStyle(Color.wtmDarkBlue)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.gray)
+            }
+            .frame(minHeight: 40)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        // A list starts a row's divider under its first text, which put
+        // this one's after the pencil and left it shorter than the rows
+        // below. Pinned to the row's leading edge so they all match.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+}
+
 // MARK: - Report / block
 
 /// Report-or-block, shared by the friend detail and add-friend screens. Both
@@ -569,8 +609,6 @@ struct CompactPersonRow: View {
         if user.name == "user deleted" { return "\(name), no status available" }
         if isBlocked { return "\(name), blocked" }
         guard let status = Status(loaded: user.status) else { return "\(name), loading status" }
-        // A custom status has no fixed meaning, so read out what they wrote.
-        if status == .custom, !user.substatus.isEmpty { return "\(name), \(ProfanityManager.shared.displayText(user.substatus))" }
         return "\(name), \(status.rawValue)"
     }
 }
@@ -722,7 +760,9 @@ struct ActivityArtwork: View {
 
     var body: some View {
         if let mood = NotificationTitle(rawValue: activity) {
-            Image(mood.imageName)
+            // Decorative, so VoiceOver doesn't read the asset name ("sexy",
+            // "drugs") off a request that's hidden behind explicit mode.
+            Image(decorative: mood.imageName)
                 .resizable()
                 .scaledToFill()
         } else {
@@ -794,23 +834,29 @@ struct ExplicitGate<Content: View>: View {
     let text: String
     @ViewBuilder let content: (String) -> Content
 
-    static var placeholder: String { "explicit: tap to reveal" }
-
     @AppStorage(ExplicitMode.defaultsKey) private var explicitOn = false
     @State private var revealedOnce = false
     @State private var showPrompt = false
     @State private var enableFailed = false
 
     private var isHidden: Bool {
-        !explicitOn && !revealedOnce && ProfanityManager.shared.checkForProfanity(in: text)
+        !explicitOn && !revealedOnce && ExplicitMode.isExplicit(text)
     }
 
     var body: some View {
+        gated
+            // "Just this once" covers the words that were revealed, not
+            // whatever this row says next, so new text starts hidden again.
+            .onChange(of: text) { revealedOnce = false }
+    }
+
+    @ViewBuilder
+    private var gated: some View {
         if isHidden {
             Button {
                 showPrompt = true
             } label: {
-                content(Self.placeholder)
+                content(ExplicitMode.placeholder)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)

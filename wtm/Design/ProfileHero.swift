@@ -157,7 +157,13 @@ struct ProfileHeroCard<Avatar: View>: View {
                     .accessibilityLabel("current status \(status.rawValue), \(substatus). edit status")
                     .accessibilityAddTraits(.isButton)
             } else {
-                pill
+                // Someone else's status, so it hides behind the gate when
+                // it's explicit and you have explicit mode off.
+                ExplicitGate(text: substatus) { shown in
+                    StatusPill(status: status, substatus: shown)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                }
             }
         }
     }
@@ -176,23 +182,45 @@ struct StatusPill: View {
     let status: Status
     let substatus: String
 
+    /// Handed `ExplicitGate`'s placeholder: drawn purple with a warning
+    /// glyph instead of the status's own look, so it reads as hidden rather
+    /// than as something they actually said. Revealing swaps the real
+    /// substatus back in, and with it the status's colours.
+    private var isExplicitPlaceholder: Bool { substatus == ExplicitMode.placeholder }
+
+    private var foreground: Color {
+        Color(isExplicitPlaceholder ? "darkPurpleOnLight" : status.iconColorName)
+    }
+
+    /// Opaque, like the status pills, so a photo behind it can't wash it out.
+    private var background: Color {
+        Color(isExplicitPlaceholder ? "lightPurpleOnLight" : status.backgroundColorName)
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            // Filled and flat rather than the hierarchical outline used in list
-            // rows. Symbol and text both take the status's opposite shade —
-            // dark on the bright light-mode pill, bright on the muted
-            // dark-mode one — since no single colour reads on all six.
-            Image(systemName: status.iconName)
-                .font(.system(size: 18, weight: .regular))
-                .symbolVariant(.fill)
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(Color(status.iconColorName))
+            if isExplicitPlaceholder {
+                Image(systemName: "exclamationmark.circle")
+                    .font(.system(size: 18, weight: .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(foreground)
+            } else {
+                // Filled and flat rather than the hierarchical outline used in list
+                // rows. Symbol and text both take the status's opposite shade —
+                // dark on the bright light-mode pill, bright on the muted
+                // dark-mode one — since no single colour reads on all six.
+                Image(systemName: status.iconName)
+                    .font(.system(size: 18, weight: .regular))
+                    .symbolVariant(.fill)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(foreground)
+            }
 
             // Falls back to the status name on the rare profile with no
             // substatus, so the pill is never a lone symbol.
             Text(substatus.isEmpty ? status.displayTitle : substatus.lowercased())
                 .font(.wtmBold(18, relativeTo: .body))
-                .foregroundStyle(Color(status.iconColorName))
+                .foregroundStyle(foreground)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
@@ -202,7 +230,7 @@ struct StatusPill: View {
         .padding(.vertical, 9)
         // The same pale/dark pairing the old status card used, shrunk to a
         // pill so it belongs to the profile instead of competing with it.
-        .background(Color(status.backgroundColorName), in: .capsule)
+        .background(background, in: .capsule)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("status \(status.rawValue), \(substatus)")
     }

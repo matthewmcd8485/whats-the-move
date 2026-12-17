@@ -618,6 +618,9 @@ struct FriendDetailView: View {
     @State private var isLoading = true
     @State private var alert: (title: String, message: String)?
     @State private var showAlert = false
+    /// The side insets the scroll view gives up, handed back to everything
+    /// but the picture.
+    @State private var sideInsets = EdgeInsets()
 
     var body: some View {
         content
@@ -666,16 +669,21 @@ struct FriendDetailView: View {
         } else if let user {
             ScrollView {
                 VStack(spacing: 0) {
-                    FriendProfileHeader(user: user)
+                    FriendProfileHeader(user: user, sideInsets: sideInsets)
                     facts(about: user)
+                        .padding(.leading, sideInsets.leading)
+                        .padding(.trailing, sideInsets.trailing)
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
             // On the scroll view rather than on the picture inside it: a
-            // scroll view insets its content below the bar, and nothing the
-            // content does to its own safe area gets it back out again —
-            // which left a band of bare background above the photo.
-            .ignoresSafeArea(edges: .top)
+            // scroll view insets its content below the bar and in from the
+            // sides, and nothing the content does to its own safe area gets
+            // it back out again — which left a band of bare background above
+            // the photo, and beside it on iPhone Duo, where the status bar
+            // and toolbar sit in a vertical bar along one edge.
+            .ignoresSafeArea(edges: [.top, .horizontal])
+            .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { sideInsets = $0 }
         }
     }
 
@@ -765,6 +773,9 @@ struct FriendDetailView: View {
 /// background at the bottom.
 private struct FriendProfileHeader: View {
     let user: User
+    /// The side insets the scroll view gives up, so the caption stays clear
+    /// of a side bar the picture runs under.
+    var sideInsets = EdgeInsets()
 
     /// Taller than the caption needs so the picture reaches down into what
     /// would otherwise be empty page. It starts at the very top of the
@@ -858,6 +869,9 @@ private struct FriendProfileHeader: View {
             }
         }
         .padding(.horizontal, WTMLayout.sideMargin)
+        // Kept clear of a side bar the picture runs under.
+        .padding(.leading, sideInsets.leading)
+        .padding(.trailing, sideInsets.trailing)
         // Sits above the fade, so the text stays on the dark part of the
         // scrim and reads in both appearances.
         .padding(.bottom, 150)

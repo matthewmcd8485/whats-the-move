@@ -385,19 +385,19 @@ struct RequestCharm: View {
     }
 }
 
-/// Marks an explicit-only request on its card. The do not disturb status
-/// pill's colours (pale red behind, bold dark red on top) so it reads as a
-/// warning without shouting over the artwork.
+/// Marks an explicit-only request on its card: white on red so it reads as a
+/// warning. The fill is pure red in light mode, which swallowed the dark red
+/// text it used to have, so the text is white in both appearances.
 struct ExplicitOnlyCharm: View {
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "exclamationmark.bubble.fill")
+            Image(systemName: "exclamationmark.bubble")
                 .font(.system(size: 11, weight: .semibold))
                 .symbolRenderingMode(.hierarchical)
             Text("explicit only")
                 .font(.wtmBold(12, relativeTo: .caption2))
         }
-        .foregroundStyle(Color.wtmDarkRed)
+        .foregroundStyle(.white)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
         .background(Color("lightRedOnLight"), in: .capsule)
@@ -577,18 +577,12 @@ struct RequestDetailView: View {
     /// Called with the new expiry once the request has been given longer.
     var onExtended: (Date) -> Void = { _ in }
 
-    /// Which response editor is open, one level deeper than this screen.
-    enum ResponseEdit: Hashable {
-        /// The canned messages for a category.
-        case presets(BoredResponseCategory)
-        /// Pick a category and write your own message.
-        case custom
-    }
-
     @Environment(\.dismiss) private var dismiss
     @State private var model = RequestDetailModel()
     @State private var showStatusChoice = false
-    @State private var responseEdit: ResponseEdit?
+    /// The tab the reply editor is open on, one level deeper than this
+    /// screen, or `nil` while it's closed.
+    @State private var responseEdit: BoredResponseCategory?
     /// So arriving back from the editor doesn't re-open it.
     @State private var didFollowNotifiedResponse = false
     @State private var notice: (title: String, message: String)?
@@ -691,16 +685,9 @@ struct RequestDetailView: View {
     private var responseActions: [WTMAlertAction] {
         BoredResponseCategory.presetCategories.map { category in
             WTMAlertAction(category.menuLabel, systemImage: category.compactIconName, color: category.color) {
-                responseEdit = .presets(category)
+                responseEdit = category
             }
-        } + [
-            // The uncategorised purple, which is what the custom screen opens in.
-            WTMAlertAction(
-                "custom...",
-                systemImage: BoredResponseCategory.uncategorized.compactIconName,
-                color: BoredResponseCategory.uncategorized.color
-            ) { responseEdit = .custom }
-        ]
+        }
     }
 
     /// The expiry actions, in the order they're most likely to be wanted:
@@ -719,8 +706,9 @@ struct RequestDetailView: View {
             }
             // The destructive role reddens the title but leaves the glyph on
             // whatever tint it inherits, which is what had it coming through
-            // blue next to red text.
-            .tint(Color.wtmDarkRed)
+            // blue next to red text. Plain `.red` matches the system's
+            // destructive title color.
+            .tint(.red)
         }
     }
 
@@ -730,25 +718,19 @@ struct RequestDetailView: View {
     private var responseOptions: some View {
         ForEach(BoredResponseCategory.presetCategories) { category in
             Button(category.menuLabel, systemImage: category.compactIconName) {
-                responseEdit = .presets(category)
+                responseEdit = category
             }
         }
-        Button("custom...", systemImage: BoredResponseCategory.uncategorized.compactIconName) { responseEdit = .custom }
     }
 
+    /// The reply editor, open on the tab that was picked. Writing your own is
+    /// offered on every tab, so there's no separate custom choice.
     @ViewBuilder
     private var responseEditor: some View {
-        switch responseEdit {
-        case .presets(let category):
-            ChangeResponseView(category: category) { substatus in
+        if let responseEdit {
+            ResponseEditorView(category: responseEdit) { category, substatus in
                 submit(category: category, substatus: substatus)
             }
-        case .custom:
-            CustomResponseView { category, substatus in
-                submit(category: category, substatus: substatus)
-            }
-        case nil:
-            EmptyView()
         }
     }
 
@@ -774,7 +756,7 @@ struct RequestDetailView: View {
               BoredResponseCategory.presetCategories.contains(category) else { return }
 
         didFollowNotifiedResponse = true
-        responseEdit = .presets(category)
+        responseEdit = category
     }
 
     /// Artwork banner with the group name, activity and expiry, fading into the
@@ -786,38 +768,48 @@ struct RequestDetailView: View {
         // its other children to the image's bounds rather than the visible
         // frame, which is why only the group name showed and the gradient
         // ended in a hard edge instead of fading out.
-        ActivityArtwork(activity: request.activity)
-            .blur(radius: presentation.isHidden ? 40 : 0, opaque: true)
-            .frame(maxWidth: .infinity)
-            // Taller than the content needs, so the artwork reaches down into
-            // what was empty page rather than stopping short of the list.
-            .frame(height: 400)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(presentation.title.lowercased())
+                .font(.wtmBold(34, relativeTo: .largeTitle))
+
+            if let charm = presentation.directionCharm {
+                RequestCharm(text: charm)
+                    .padding(.bottom, 2)
+            }
+
+            Text(presentation.detail.lowercased())
+                .font(.wtmRegular(18, relativeTo: .body))
+            Text("this request expires at \(request.expiresAt.toString(dateFormat: "h:mm a"))")
+                .font(.wtmThin(13, relativeTo: .footnote))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, WTMLayout.sideMargin)
+        // Sits above the fade, so the text stays on the dark part of
+        // the scrim and reads in both light and dark appearance.
+        .padding(.bottom, 170)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        // Taller than the content needs, so the artwork reaches down into
+        // what was empty page rather than stopping short of the list.
+        .frame(height: 400)
+        // A background rather than the base of the stack, so the picture can
+        // run under a side status bar (iPhone Duo) while the caption above it
+        // stays inside the safe area.
+        .background { artwork.ignoresSafeArea(edges: .horizontal) }
+        .ignoresSafeArea(edges: .top)
+    }
+
+    /// The activity's picture with its dim, scrim and fade. The clear layer
+    /// sets the size, since a `scaledToFill` image reports the size it grew to.
+    private var artwork: some View {
+        Color.clear
+            .overlay {
+                ActivityArtwork(activity: request.activity)
+                    .blur(radius: presentation.isHidden ? 40 : 0, opaque: true)
+            }
             .clipped()
             .dimmedArtwork()
             .overlay { legibilityScrim }
             .overlay(alignment: .bottom) { pageFade }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(presentation.title.lowercased())
-                        .font(.wtmBold(34, relativeTo: .largeTitle))
-
-                    if let charm = presentation.directionCharm {
-                        RequestCharm(text: charm)
-                            .padding(.bottom, 2)
-                    }
-
-                    Text(presentation.detail.lowercased())
-                        .font(.wtmRegular(18, relativeTo: .body))
-                    Text("this request expires at \(request.expiresAt.toString(dateFormat: "h:mm a"))")
-                        .font(.wtmThin(13, relativeTo: .footnote))
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, WTMLayout.sideMargin)
-                // Sits above the fade, so the text stays on the dark part of
-                // the scrim and reads in both light and dark appearance.
-                .padding(.bottom, 170)
-            }
-            .ignoresSafeArea(edges: .top)
     }
 
     /// Extra darkening on top of the uniform dim, concentrated in the band the
@@ -979,25 +971,47 @@ struct ResponseRowView: View {
     }
 }
 
-// MARK: - Change response
+// MARK: - Reply editor
 
-struct ChangeResponseView: View {
+/// Pick how free you are from the tabs along the top, then a canned message
+/// for it or one you write yourself. Whatever you write goes under the tab
+/// that's showing when you send it, so every reply says where you stand.
+struct ResponseEditorView: View {
     @Environment(\.explicitMode) private var explicit
-    let category: BoredResponseCategory
-    let onPick: (String) -> Void
+    /// Called with the chosen category and the message.
+    let onSend: (BoredResponseCategory, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// The tab showing. Starts on whichever choice opened the screen.
+    @State private var category: BoredResponseCategory
+    /// Kept if the alert is cancelled, so reopening it picks up the draft.
+    @State private var message = ""
+    @State private var isWritingOwn = false
     @State private var showExclusiveHelp = false
+    @State private var showProfanityWarning = false
+    @State private var explicitSaveFailed = false
+
+    init(category: BoredResponseCategory, onSend: @escaping (BoredResponseCategory, String) -> Void) {
+        _category = State(initialValue: category)
+        self.onSend = onSend
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ResponseCategoryHeading(category: category)
 
-            Text((explicit ? "pick a message. feel free to choose violence." : "pick a message to go with your response."))
+            Text((explicit ? "pick a message or write your own. feel free to choose violence." : "pick a message or write your own to go with your response."))
                 .font(.wtmSubtitle)
                 .foregroundStyle(Color.wtmSecondaryLabel)
+                // Wraps instead of being squeezed to one truncated line
+                // when the screen is short.
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, WTMLayout.sideMargin)
                 .padding(.top, 8)
+
+            categoryTabs
+                .padding(.horizontal, WTMLayout.sideMargin)
+                .padding(.top, 20)
 
             // Ahead of the list, so the bubble is explained before you meet it.
             if hasExclusives {
@@ -1005,15 +1019,38 @@ struct ChangeResponseView: View {
                     .padding(.horizontal, WTMLayout.sideMargin)
             }
 
-            List(category.offeredMessages, id: \.self) { option in
-                row(for: option)
+            List {
+                // First, so it's never scrolled out of reach under a long list.
+                WriteYourOwnRow { isWritingOwn = true }
+                .listRowBackground(Color.wtmBackground)
+                .listRowInsets(EdgeInsets(top: 4, leading: 20, bottom: 4, trailing: 20))
+
+                ForEach(category.offeredMessages, id: \.self) { option in
+                    row(for: option)
+                }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .padding(.top, 8)
+            .padding(.top, hasExclusives ? 0 : 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.wtmBackground)
+        .tint(.wtmDarkBlue)
+        .wtmAlert(
+            "write your own",
+            systemImage: "pencil",
+            isPresented: $isWritingOwn,
+            message: "it'll go out as a \"\(category.shortLabel)\".",
+            textField: WTMAlertTextField(
+                "say something",
+                text: $message,
+                characterLimit: WriteYourOwnRow.characterLimit
+            ),
+            actions: [
+                WTMAlertAction("send it", style: .primary) { sendOwn() },
+                WTMAlertAction("cancel")
+            ]
+        )
         .wtmAlert(
             "explicit mode exclusive",
             systemImage: "exclamationmark.bubble.fill",
@@ -1021,6 +1058,88 @@ struct ChangeResponseView: View {
             message: "replies marked with this bubble only show up because you have explicit mode on.\n\nfriends who have it off won't see the words. they get a \"tap to reveal\" instead, and their notification just says you said something naughty.",
             actions: [WTMAlertAction("got it", style: .primary)]
         )
+        .wtmAlert(
+            "ok, potty mouth",
+            isPresented: $showProfanityWarning,
+            message: "there are some less-than-ideal words in there.\n\nyour friends get this as a notification, so keep it clean, or turn on explicit mode.",
+            actions: [
+                WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitAndSend() },
+                WTMAlertAction("fine, i'll fix it")
+            ]
+        )
+        .wtmAlert(
+            "couldn't save",
+            isPresented: $explicitSaveFailed,
+            message: "we couldn't turn on explicit mode. please try again."
+        )
+    }
+
+    private var categoryTabs: some View {
+        HStack(spacing: 8) {
+            ForEach(BoredResponseCategory.presetCategories) { option in
+                Button {
+                    category = option
+                } label: {
+                    VStack(spacing: 6) {
+                        BoredResponseSymbol(category: option, size: 24)
+                            // Filled once chosen, matching the tinted card behind it.
+                            .symbolVariant(category == option ? .fill : .none)
+                        Text(option.shortLabel)
+                            .font(.wtmRegular(12, relativeTo: .caption))
+                            .foregroundStyle(option.color)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background {
+                        RoundedRectangle(cornerRadius: WTMLayout.cornerRadius)
+                            .fill(category == option ? option.color.opacity(0.18) : Color.wtmGroupedCard)
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: WTMLayout.cornerRadius)
+                            .strokeBorder(category == option ? option.color : .clear, lineWidth: 2)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.shortLabel)
+                .accessibilityAddTraits(category == option ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: category)
+    }
+
+    private func sendOwn() {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        // Explicit mode is exactly the switch for opting out of this, so it's
+        // the one thing that skips the check. Everyone else's message is
+        // filtered, because it goes out to the whole group as a push.
+        // `isExplicit` rather than the word list alone, so the explicit
+        // canned substatuses can't be typed out here either.
+        if !ExplicitMode.isOn, ExplicitMode.isExplicit(text) {
+            showProfanityWarning = true
+            return
+        }
+
+        onSend(category, text)
+        dismiss()
+    }
+
+    /// The potty-mouth alert's shortcut: switch explicit mode on, then send
+    /// the message that was just refused.
+    private func enableExplicitAndSend() {
+        Task {
+            do {
+                try await ExplicitMode.set(true)
+                sendOwn()
+            } catch {
+                Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
+                explicitSaveFailed = true
+            }
+        }
     }
 
     /// Whether this list includes any of the explicit-mode-only messages.
@@ -1034,7 +1153,7 @@ struct ChangeResponseView: View {
 
     private func row(for option: String) -> some View {
         Button {
-            onPick(option)
+            onSend(category, option)
             dismiss()
         } label: {
             HStack(spacing: 8) {
@@ -1116,7 +1235,7 @@ struct BoredResponseSymbol: View {
     }
 }
 
-/// The icon-and-title heading both response editors share.
+/// The icon-and-title heading on the reply editor.
 struct ResponseCategoryHeading: View {
     let category: BoredResponseCategory
 
@@ -1127,6 +1246,13 @@ struct ResponseCategoryHeading: View {
             Text(category.headline)
                 .font(.wtmBold(28, relativeTo: .title))
                 .foregroundStyle(Color.wtmDarkBlue)
+                // Wraps to a second line before it shrinks, and shrinks
+                // before it truncates. Fixed vertically so a short screen
+                // (the outer iPhone Duo display, with the keyboard up) can't
+                // squeeze it back down to one cut-off line.
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .fixedSize(horizontal: false, vertical: true)
                 // Rolls over rather than cross-fading, so the wording turns
                 // over in step with the symbol swapping beside it.
                 .contentTransition(.numericText())
@@ -1137,185 +1263,6 @@ struct ResponseCategoryHeading: View {
         // Both halves change together when the category does, so the animation
         // belongs here rather than on whichever screen is driving it.
         .animation(.snappy(duration: 0.25), value: category)
-    }
-}
-
-// MARK: - Custom response
-
-/// Pick a category — including the uncategorised purple one — and write your
-/// own message instead of taking one off the canned list.
-struct CustomResponseView: View {
-    /// Called with the chosen category and the trimmed message.
-    let onSend: (BoredResponseCategory, String) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var category: BoredResponseCategory = .uncategorized
-    @State private var message = ""
-    @State private var showProfanityWarning = false
-    @State private var explicitSaveFailed = false
-    @FocusState private var isWriting: Bool
-
-    /// Short because it has to survive a notification banner, where anything
-    /// longer is truncated mid-word anyway.
-    private static let characterLimit = 50
-
-    private var trimmedMessage: String {
-        message.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var body: some View {
-        ZStack {
-            // Bottom layer, so a tap on any empty part of the screen puts the
-            // keyboard away.
-            Color.wtmBackground
-                .ignoresSafeArea()
-                .contentShape(.rect)
-                .onTapGesture { isWriting = false }
-
-            VStack(alignment: .leading, spacing: 0) {
-                ResponseCategoryHeading(category: category)
-
-                Text(ExplicitMode.isOn ? "say whatever the hell you want, then pick how free you are." : "say whatever you want, then pick how free you are.")
-                    .font(.wtmSubtitle)
-                    .foregroundStyle(Color.wtmSecondaryLabel)
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 8)
-
-                categoryPicker
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 20)
-
-                messageField
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 20)
-
-                PrimaryActionButton(title: "send it") { send() }
-                    .padding(.horizontal, WTMLayout.sideMargin)
-                    .padding(.top, 20)
-                    .opacity(trimmedMessage.isEmpty ? 0.4 : 1)
-                    .disabled(trimmedMessage.isEmpty)
-
-                Spacer()
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .tint(.wtmDarkBlue)
-        .wtmAlert(
-            "ok, potty mouth",
-            isPresented: $showProfanityWarning,
-            message: "there are some less-than-ideal words in there.\n\nyour friends get this as a notification, so keep it clean, or turn on explicit mode.",
-            actions: [
-                WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitAndSend() },
-                WTMAlertAction("fine, i'll fix it")
-            ]
-        )
-        .wtmAlert(
-            "couldn't save",
-            isPresented: $explicitSaveFailed,
-            message: "we couldn't turn on explicit mode. please try again."
-        )
-        .onAppear { isWriting = true }
-    }
-
-    private var categoryPicker: some View {
-        HStack(spacing: 8) {
-            ForEach(BoredResponseCategory.customCategories) { option in
-                Button {
-                    category = option
-                } label: {
-                    VStack(spacing: 6) {
-                        BoredResponseSymbol(category: option, size: 24)
-                            // Filled once chosen, matching the tinted card behind it.
-                            .symbolVariant(category == option ? .fill : .none)
-                        Text(option.shortLabel)
-                            .font(.wtmRegular(12, relativeTo: .caption))
-                            .foregroundStyle(option.color)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background {
-                        RoundedRectangle(cornerRadius: WTMLayout.cornerRadius)
-                            .fill(category == option ? option.color.opacity(0.18) : Color.wtmGroupedCard)
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: WTMLayout.cornerRadius)
-                            .strokeBorder(category == option ? option.color : .clear, lineWidth: 2)
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option.shortLabel)
-                .accessibilityAddTraits(category == option ? [.isButton, .isSelected] : .isButton)
-            }
-        }
-        .animation(.snappy(duration: 0.2), value: category)
-    }
-
-    private var messageField: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            TextField("say something", text: $message, axis: .vertical)
-                .font(.wtmRegular(18, relativeTo: .body))
-                .foregroundStyle(Color.wtmDarkBlue)
-                .tint(Color.wtmDarkBlue)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .lineLimit(1...3)
-                .focused($isWriting)
-                .submitLabel(.done)
-                .onSubmit { send() }
-                .padding(14)
-                .background(Color.wtmGroupedCard, in: RoundedRectangle(cornerRadius: WTMLayout.cornerRadius))
-                .onChange(of: message) { _, newValue in
-                    // Trimmed as you type rather than refused on send: the cap
-                    // is about what fits in a banner, and silently losing the
-                    // end of a sentence at submit time is worse than seeing it
-                    // stop.
-                    if newValue.count > Self.characterLimit {
-                        message = String(newValue.prefix(Self.characterLimit))
-                    }
-                }
-
-            Text("\(message.count)/\(Self.characterLimit)")
-                .font(.wtmFootnote)
-                .foregroundStyle(
-                    message.count >= Self.characterLimit ? Color.wtmDarkRed : Color.wtmSecondaryLabel
-                )
-                .monospacedDigit()
-        }
-    }
-
-    private func send() {
-        let text = trimmedMessage
-        guard !text.isEmpty else { return }
-
-        // Explicit mode is exactly the switch for opting out of this, so it's
-        // the one thing that skips the check. Everyone else's message is
-        // filtered, because it goes out to the whole group as a push.
-        if !ExplicitMode.isOn,
-           ProfanityManager.shared.checkForProfanity(in: text) {
-            showProfanityWarning = true
-            return
-        }
-
-        isWriting = false
-        onSend(category, text)
-        dismiss()
-    }
-
-    /// The potty-mouth alert's shortcut: switch explicit mode on, then send
-    /// the message that was just refused.
-    private func enableExplicitAndSend() {
-        Task {
-            do {
-                try await ExplicitMode.set(true)
-                send()
-            } catch {
-                Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
-                explicitSaveFailed = true
-            }
-        }
     }
 }
 

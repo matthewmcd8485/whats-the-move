@@ -67,11 +67,6 @@ public enum NotificationTitle: String, CaseIterable, Identifiable, Sendable {
         !explicit && (NotificationTitle(rawValue: activity)?.isExplicitOnly ?? false)
     }
 
-    /// The activity phrase as this person should see it.
-    public static func shown(activity: String, explicit: Bool) -> String {
-        isHidden(activity: activity, explicit: explicit) ? censoredPhrase : activity
-    }
-
     /// The activities the picker should offer right now.
     public static func offered(explicit: Bool) -> [NotificationTitle] {
         allCases.filter { explicit || !$0.isExplicitOnly }
