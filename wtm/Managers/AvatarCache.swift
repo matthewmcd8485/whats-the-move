@@ -43,6 +43,7 @@
 import UIKit
 import CryptoKit
 import ImageIO
+import Synchronization
 import UniformTypeIdentifiers
 
 @MainActor
@@ -257,6 +258,7 @@ final class AvatarCache {
     func wipe() {
         memory.removeAllObjects()
         inFlight.removeAll()
+        Self.deadURLs.withLock { $0.removeAll() }
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -303,6 +305,15 @@ final class AvatarCache {
 nonisolated private extension AvatarCache {
     static let jpegQuality: CGFloat = 0.8
 
+    /// Statuses that mean the file is gone or off limits, not that the
+    /// request was unlucky. Asking again won't change the answer.
+    static let permanentFailures: Set<Int> = [401, 403, 404, 410]
+
+    /// URLs that came back with one of those this session. Skipped from then
+    /// on, so a friend whose stored URL is stale costs one request and one
+    /// log line instead of one per prefetch and per appearance.
+    static let deadURLs = Mutex<Set<URL>>([])
+
     /// Downloads, shrinks and writes. Returns the decoded picture.
     static func fetch(url: URL, in directory: URL) async -> CGImage? {
         _ = await cacheOnDisk(url: url, in: directory)
@@ -314,6 +325,8 @@ nonisolated private extension AvatarCache {
     /// Returns whether the bytes changed, so a caller showing the old ones
     /// knows to redraw.
     static func cacheOnDisk(url: URL, in directory: URL) async -> Bool {
+        if deadURLs.withLock({ $0.contains(url) }) { return false }
+
         let destination = fileURL(for: url, in: directory)
         let validated = try? destination
             .resourceValues(forKeys: [.contentModificationDateKey])
@@ -352,7 +365,20 @@ nonisolated private extension AvatarCache {
         }
 
         guard (200..<300).contains(status) else {
-            Log.storage.error("avatar URL returned \(status, privacy: .public)")
+            if permanentFailures.contains(status) {
+                // Two concurrent requests for the same URL can both land
+                // here; only the first one to record it logs.
+                guard deadURLs.withLock({ $0.insert(url).inserted }) else { return false }
+                // The friends store is main-actor only, so the name is looked
+                // up there. Not awaited: nothing here depends on it.
+                Task { @MainActor in
+                    let owner = LocalCacheManager.shared.cachedFriendName(forAvatarURL: url)
+                        ?? (UserDefaults.standard.string(forKey: "profileImageURL") == url.absoluteString ? "you" : "someone not in your friends list")
+                    Log.storage.error("avatar URL returned \(status, privacy: .public) for \(owner, privacy: .private), not retrying it this session: \(url.path(), privacy: .private)")
+                }
+            } else {
+                Log.storage.error("avatar URL returned \(status, privacy: .public)")
+            }
             return false
         }
 

@@ -167,6 +167,13 @@ final class LocalCacheManager {
         return results.compactMap { AvatarCache.pictureURL(from: $0.profileImageURL) }
     }
 
+    /// The friend whose profile picture is at `url`, for log lines about it.
+    func cachedFriendName(forAvatarURL url: URL) -> String? {
+        let urlString = url.absoluteString
+        let descriptor = FetchDescriptor<CachedFriend>(predicate: #Predicate { $0.profileImageURL == urlString })
+        return (try? context.fetch(descriptor))?.first?.name
+    }
+
     func cachedFriendsCount() -> Int {
         let descriptor = FetchDescriptor<CachedFriend>()
         let results = (try? context.fetch(descriptor)) ?? []

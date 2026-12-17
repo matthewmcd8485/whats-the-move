@@ -301,6 +301,19 @@ final class DatabaseManager: @unchecked Sendable {
         ], merge: true)
     }
 
+    /// Takes your answer back off a request, leaving you at "no response".
+    ///
+    /// Deletes the fields rather than writing a placeholder, so readers fall
+    /// back to `BoredResponseCategory.noResponse` like they do for anyone who
+    /// never answered, and the push fan-out finds no message to relay.
+    public func clearBoredRequestResponse(requestID: String, uid: String) async throws {
+        try await boredRequestRef(requestID).updateData([
+            FirestoreKeys.BoredRequest.availabilityField(forUID: uid) : FieldValue.delete(),
+            FirestoreKeys.BoredRequest.substatusField(forUID: uid) : FieldValue.delete(),
+            FirestoreKeys.BoredRequest.quietEditField(forUID: uid) : FieldValue.delete()
+        ])
+    }
+
     /// Rewrites the message of an answer already given without it counting as
     /// a new one: the availability is left alone and the push fan-out skips it.
     public func quietlyUpdateBoredRequestResponse(requestID: String, uid: String, substatus: String) async throws {

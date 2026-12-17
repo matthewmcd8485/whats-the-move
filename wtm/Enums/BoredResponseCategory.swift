@@ -19,6 +19,10 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
     case notAvailable = "not available"
     /// Replied with a message, but didn't say whether they're free.
     case uncategorized = "custom"
+    /// Got an explicit-only request with explicit mode off and passed on it
+    /// without looking. Only reachable from that request's prompt, never
+    /// picked from a list.
+    case optedOut = "opted out"
 
     public var id: String { rawValue }
 
@@ -30,6 +34,31 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
     /// is reachable only by writing your own, so it has no preset screen.
     static let presetCategories: [BoredResponseCategory] = [.available, .busy, .notAvailable]
 
+    /// The choices on the custom reply screen. Everything but `optedOut`,
+    /// which you can only get to by passing on an explicit-only request.
+    static let customCategories: [BoredResponseCategory] = presetCategories + [.uncategorized]
+
+    /// Sent back to the sender, one at a time and at random, when someone
+    /// without explicit mode passes on their explicit-only request. Clean on
+    /// purpose: the whole point is that this person didn't want the dirt.
+    static let optOutMessages = [
+        "you must think you're so cool",
+        "i don't need your shenanigans to have a good time",
+        "i'm telling mom",
+        "my lawyer advised me not to open this",
+        "i'll be at home, being a good influence",
+        "some of us have morals. and bedtimes.",
+        "you're a bad influence and i love that for you. but no.",
+        "i'm going to pretend this never happened",
+        "i'm too pure for whatever this is",
+        "not tonight, rebel without a cause",
+        "i'll stick to juice boxes, thanks",
+        "wow. so edgy.",
+        "my grandma reads my notifications",
+        "i choose wholesome. every single time.",
+        "this is why we can't have nice things"
+    ]
+
     var iconName: String {
         switch self {
         case .available: "checkmark.circle"
@@ -38,6 +67,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         // Not a traffic light, because it isn't one: this reply never picked a
         // colour, so it gets its own.
         case .uncategorized: "pencil.circle"
+        case .optedOut: "xmark.shield"
         }
     }
 
@@ -49,6 +79,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .busy: "questionmark"
         case .notAvailable: "xmark"
         case .uncategorized: "pencil"
+        case .optedOut: "xmark.shield"
         }
     }
 
@@ -58,6 +89,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .busy: .wtmDarkYellow
         case .notAvailable: .red
         case .uncategorized: .purple
+        case .optedOut: .pink
         }
     }
 
@@ -68,6 +100,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .busy: "mmm, maybe?"
         case .notAvailable: "no, i'm not free"
         case .uncategorized: "no comment"
+        case .optedOut: "not my thing"
         }
     }
 
@@ -78,6 +111,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .busy: "maybe"
         case .notAvailable: "nope"
         case .uncategorized: "custom"
+        case .optedOut: "opted out"
         }
     }
 
@@ -88,6 +122,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .busy: "you are busy"
         case .notAvailable: "you are not available"
         case .uncategorized: "custom response"
+        case .optedOut: "doesn't want any part of this"
         }
     }
 
@@ -99,7 +134,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
         case .available: "count me in!"
         case .busy: "might be busy today"
         case .notAvailable: "stop talking to me"
-        case .uncategorized: ""
+        case .uncategorized, .optedOut: ""
         }
     }
 
@@ -130,7 +165,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
                 "hearing from you ruined my day", "i'm washing my hair",
                 "pretending i didn't see this", "joe"
             ]
-        case .uncategorized:
+        case .uncategorized, .optedOut:
             []
         }
     }
@@ -155,7 +190,7 @@ enum BoredResponseCategory: String, CaseIterable, Identifiable, Sendable {
                 "hell no", "fuck you", "get your ass out of my dms", "pissing me off",
                 "up yours", "not a chance in hell", "eat shit", "fuck off, i'm busy"
             ]
-        case .uncategorized:
+        case .uncategorized, .optedOut:
             []
         }
     }

@@ -136,7 +136,27 @@ const RESPONSE_TITLES = {
   "busy": (name) => `${name} might be busy`,
   "not available": (name) => `${name} is not available`,
   "custom": (name) => `${name} replied`,
+  // Passed on an explicit-only request without opening it. Must match
+  // `BoredResponseCategory.optedOut` in the app.
+  "opted out": (name) => `${name} doesn't want any part of this`,
 };
+
+/**
+ * Activities whose request only goes out in full to people with explicit mode
+ * on. Must stay in step with `NotificationTitle.isExplicitOnly` in the app;
+ * these are the raw values, which is what lands in the request's `Activity`.
+ */
+const EXPLICIT_ONLY_ACTIVITIES = new Set([
+  "wants to get drunk",
+  "wants to do drugs",
+  "wants to get it on with you",
+]);
+
+/** What everyone else sees instead. Matches `NotificationTitle.censoredPhrase`. */
+const CENSORED_ACTIVITY = "wants to do something naughty";
+
+/** The response availability for passing on one of those. */
+const OPTED_OUT = "opted out";
 
 // MARK: - Shared recipient resolution
 
@@ -333,7 +353,7 @@ exports.fanOutBoredRequest = onDocumentCreated(
     }
 
     const db = getFirestore();
-    const { tokens, tokenToUID } = await resolveRecipients(
+    const { tokens, tokenToUID, explicitTokens } = await resolveRecipients(
       db,
       groupId,
       initiatorUID,
@@ -345,58 +365,83 @@ exports.fanOutBoredRequest = onDocumentCreated(
       return;
     }
 
-    const message = {
-      tokens,
-      notification: { title: `${initiatorName} ${activity}`, body: "tap to respond" },
-      data: {
-        requestId,
-        groupId,
-        activity,
-        initiator: initiatorName,
-        initiatorUID,
-        timeSensitive: timeSensitive ? "true" : "false",
-        // `NotificationService` reads this key out of `userInfo` and attaches
-        // the download as a UNNotificationAttachment, which is what puts the
-        // artwork on the banner and in the expanded notification.
-        ...(imageURL ? { url: imageURL } : {}),
-      },
-      apns: {
-        headers: {
-          "apns-priority": timeSensitive ? "10" : "5",
-          "apns-push-type": "alert",
+    // An explicit-only activity goes out in full only to people with explicit
+    // mode on. Everyone else is told it's "something naughty", without the
+    // artwork or the one-tap reply buttons: the app keeps it blurred until
+    // they turn explicit mode on or pass on it.
+    const isExplicitOnly = EXPLICIT_ONLY_ACTIVITIES.has(activity);
+    const audiences = isExplicitOnly
+      ? [
+          { tokens: tokens.filter((t) => explicitTokens.has(t)), censored: false },
+          { tokens: tokens.filter((t) => !explicitTokens.has(t)), censored: true },
+        ]
+      : [{ tokens, censored: false }];
+
+    for (const audience of audiences) {
+      if (audience.tokens.length === 0) continue;
+      const { censored } = audience;
+      const shownActivity = censored ? CENSORED_ACTIVITY : activity;
+      const shownImageURL = censored ? null : imageURL;
+
+      const message = {
+        tokens: audience.tokens,
+        notification: {
+          title: `${initiatorName} ${shownActivity}`,
+          body: censored ? "explicit mode only. tap to see your options." : "tap to respond",
         },
-        payload: {
-          aps: {
-            sound: "default",
-            "thread-id": groupId,
-            category: "CustomPush",
-            "mutable-content": 1,
-            "interruption-level": timeSensitive ? "time-sensitive" : "active",
+        data: {
+          requestId,
+          groupId,
+          activity: shownActivity,
+          initiator: initiatorName,
+          initiatorUID,
+          timeSensitive: timeSensitive ? "true" : "false",
+          // `NotificationService` reads this key out of `userInfo` and attaches
+          // the download as a UNNotificationAttachment, which is what puts the
+          // artwork on the banner and in the expanded notification.
+          ...(shownImageURL ? { url: shownImageURL } : {}),
+        },
+        apns: {
+          headers: {
+            "apns-priority": timeSensitive ? "10" : "5",
+            "apns-push-type": "alert",
+          },
+          payload: {
+            aps: {
+              sound: "default",
+              "thread-id": groupId,
+              // No category on the censored copy: its reply buttons would let
+              // someone answer a request they haven't been allowed to see.
+              ...(censored ? {} : { category: "CustomPush" }),
+              "mutable-content": 1,
+              "interruption-level": timeSensitive ? "time-sensitive" : "active",
+            },
           },
         },
-      },
-      android: {
-        priority: timeSensitive ? "high" : "normal",
-        notification: {
-          channelId: timeSensitive ? "wtm_time_sensitive" : "wtm_default",
-          ...(imageURL ? { imageUrl: imageURL } : {}),
+        android: {
+          priority: timeSensitive ? "high" : "normal",
+          notification: {
+            channelId: timeSensitive ? "wtm_time_sensitive" : "wtm_default",
+            ...(shownImageURL ? { imageUrl: shownImageURL } : {}),
+          },
         },
-      },
-    };
+      };
 
-    const response = await getMessaging().sendEachForMulticast(message);
+      const response = await getMessaging().sendEachForMulticast(message);
 
-    logger.info("Request fan-out complete", {
-      requestId,
-      groupId,
-      timeSensitive,
-      hasImage: imageURL !== null,
-      delivered: response.successCount,
-      failed: response.failureCount,
-      totalRecipients: tokens.length,
-    });
+      logger.info("Request fan-out complete", {
+        requestId,
+        groupId,
+        timeSensitive,
+        censored,
+        hasImage: shownImageURL !== null,
+        delivered: response.successCount,
+        failed: response.failureCount,
+        totalRecipients: audience.tokens.length,
+      });
 
-    await clearStaleTokens(db, response, tokens, tokenToUID);
+      await clearStaleTokens(db, response, audience.tokens, tokenToUID);
+    }
   },
 );
 
@@ -473,12 +518,20 @@ exports.fanOutBoredResponse = onDocumentUpdated(
       return;
     }
 
-    const { tokens, tokenToUID, explicitTokens, groupDoc } = await resolveRecipients(
+    const resolved = await resolveRecipients(
       db,
       groupId,
       responderUID,
       after[REQUEST_FIELDS.recipients],
     );
+    const { tokenToUID, explicitTokens, groupDoc } = resolved;
+    // Passing on an explicit-only request sends a comeback aimed at whoever
+    // sent it, so it goes to them alone rather than the whole group.
+    const senderUID = availability === OPTED_OUT ? initiatorUIDFrom(after) : null;
+    const tokens = senderUID
+      ? resolved.tokens.filter((t) => tokenToUID.get(t) === senderUID)
+      : resolved.tokens;
+
     if (tokens.length === 0) {
       logger.info("No deliverable tokens for response", { requestId, groupId });
       return;

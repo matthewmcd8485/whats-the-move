@@ -24,7 +24,7 @@ struct ActivityView: View {
                 LazyVGrid(columns: columns, spacing: 12) {
                     // Driven straight off the enum now, so the labels, images
                     // and cases can't drift out of alignment.
-                    ForEach(NotificationTitle.allCases) { mood in
+                    ForEach(NotificationTitle.offered(explicit: explicit)) { mood in
                         Button {
                             onSelect(mood)
                         } label: {

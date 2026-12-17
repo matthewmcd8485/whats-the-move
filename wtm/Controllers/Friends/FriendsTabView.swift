@@ -687,7 +687,8 @@ struct FriendDetailView: View {
     private func facts(about user: User) -> some View {
         VStack(spacing: 0) {
             if let handle = user.handle {
-                factRow(icon: "at", text: Handles.display(handle))
+                // The "at" icon already says it's a handle, so no "@" in the text.
+                factRow(icon: "at", text: handle)
                 Divider().padding(.leading, 54)
             }
 

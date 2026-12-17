@@ -32,12 +32,18 @@ struct RequestsTabView: View {
     @State private var model = OpenRequestsModel()
     @State private var path: [RequestsTabRoute] = []
     @Environment(DeepLinkRouter.self) private var deepLinks
+    @Environment(\.explicitMode) private var explicit
+    /// A hidden explicit-only request that was just tapped, while asking
+    /// whether to turn explicit mode on or pass on it.
+    @State private var gatedItem: OpenRequestsModel.Item?
+    @State private var notice: (title: String, message: String)?
+    @State private var showNotice = false
 
     var body: some View {
         NavigationStack(path: $path) {
             OpenRequestsView(
                 model: model,
-                onSelect: { path.append(.detail(requestID: $0.id)) }
+                onSelect: { open($0) }
             )
             .navigationDestination(for: RequestsTabRoute.self) { route in
                 destination(for: route)
@@ -45,6 +51,91 @@ struct RequestsTabView: View {
         }
         .tint(.wtmDarkBlue)
         .task(id: deepLinks.boredRequest) { await openNotifiedRequest() }
+        .wtmAlert(
+            "something naughty",
+            item: $gatedItem,
+            message: { item in
+                "\(item.request.initiatedBy.lowercased()) sent you something that's explicit mode only.\n\nturn it on to see what they're up to, or pass and send them a little something back."
+            },
+            actions: { item in
+                [
+                    WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitMode(thenOpen: item) },
+                    WTMAlertAction("not my thing", systemImage: BoredResponseCategory.optedOut.compactIconName, color: BoredResponseCategory.optedOut.color) {
+                        optOut(of: item)
+                    },
+                    WTMAlertAction("cancel")
+                ]
+            }
+        )
+        .wtmAlert(notice?.title ?? "", isPresented: $showNotice, message: notice?.message)
+    }
+
+    /// Opens a request, unless it's explicit-only and you have explicit mode
+    /// off, in which case it asks first. Both ways in (the list and a push)
+    /// come through here, so neither can skip the question.
+    private func open(_ item: OpenRequestsModel.Item, notifiedResponse: BoredResponseChoice? = nil) {
+        let presentation = RequestPresentation(group: item.group, request: item.request, explicit: explicit)
+        guard !presentation.isHidden else {
+            gatedItem = item
+            return
+        }
+        path.append(.detail(requestID: item.id, notifiedResponse: notifiedResponse))
+    }
+
+    private func enableExplicitMode(thenOpen item: OpenRequestsModel.Item) {
+        Task {
+            do {
+                try await ExplicitMode.set(true)
+                // Done before opening, so the request screen loads you as
+                // "no response" rather than still opted out.
+                await clearOptOut(on: item)
+                path.append(.detail(requestID: item.id))
+            } catch {
+                Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
+                notify("couldn't save", "we couldn't turn on explicit mode. please try again.")
+            }
+        }
+    }
+
+    /// If you'd passed on this request before turning explicit mode on, takes
+    /// that answer back. Any other answer is left alone. A failure here isn't
+    /// worth stopping for: the worst case is the old "opted out" still showing.
+    private func clearOptOut(on item: OpenRequestsModel.Item) async {
+        guard let uid = SecureStorage.uid else { return }
+        do {
+            let data = try await DatabaseManager.shared.downloadBoredRequestResponses(requestID: item.request.requestID)
+            guard data[FirestoreKeys.BoredRequest.availabilityField(forUID: uid)] as? String == BoredResponseCategory.optedOut.rawValue else { return }
+            try await DatabaseManager.shared.clearBoredRequestResponse(requestID: item.request.requestID, uid: uid)
+        } catch {
+            Log.database.error("couldn't clear opt-out: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Passes on the request without opening it. Answers it as `optedOut`
+    /// with one of the canned comebacks, which the server relays to the
+    /// sender only.
+    private func optOut(of item: OpenRequestsModel.Item) {
+        guard let uid = SecureStorage.uid else { return }
+        let comeback = BoredResponseCategory.optOutMessages.randomElement() ?? "you must think you're so cool"
+        Task {
+            do {
+                try await DatabaseManager.shared.updateBoredRequestResponse(
+                    requestID: item.request.requestID,
+                    uid: uid,
+                    status: BoredResponseCategory.optedOut.rawValue,
+                    substatus: comeback
+                )
+                notify("you'll sit this one out", "we let \(item.request.initiatedBy.lowercased()) know:\n\n\"\(comeback)\"")
+            } catch {
+                Log.database.error("error passing on explicit request: \(error.localizedDescription, privacy: .public)")
+                notify("couldn't send", "there was a problem passing on this request. please try again.")
+            }
+        }
+    }
+
+    private func notify(_ title: String, _ message: String) {
+        notice = (title, message)
+        showNotice = true
     }
 
     /// Opens the request a notification pointed at.
@@ -62,14 +153,15 @@ struct RequestsTabView: View {
         // the same request again on every return to this tab.
         deepLinks.clearBoredRequest()
 
-        guard model.items.contains(where: { $0.id == target.requestID }) else {
+        guard let item = model.items.first(where: { $0.id == target.requestID }) else {
             Log.push.info("the request a notification pointed at is no longer open")
             return
         }
 
-        // Replaces the stack rather than appending: a second push shouldn't
-        // stack requests on top of each other.
-        path = [.detail(requestID: target.requestID, notifiedResponse: target.chosenResponse)]
+        // Clears the stack rather than appending to it: a second push
+        // shouldn't stack requests on top of each other.
+        path = []
+        open(item, notifiedResponse: target.chosenResponse)
     }
 
     @ViewBuilder
@@ -230,21 +322,34 @@ struct RequestPresentation {
     /// Whether you sent this one, which decides both which way a direct
     /// request reads and whether the expire button is yours to press.
     let isMine: Bool
+    /// An explicit-only request someone else sent you while you have explicit
+    /// mode off: blurred, captioned as "something naughty", and behind a
+    /// prompt until you opt in or pass on it. Never your own, since you know
+    /// what you sent.
+    let isHidden: Bool
+    /// Drink, drugs or sexy time, whoever's looking. Gets the "explicit only"
+    /// pill on its card.
+    let isExplicitOnly: Bool
 
-    init(group: FriendGroup, request: BoredRequest) {
+    /// `explicit` is the viewer's explicit mode setting: with it off, an
+    /// explicit-only activity reads as `NotificationTitle.censoredPhrase`.
+    init(group: FriendGroup, request: BoredRequest, explicit: Bool) {
         isMine = request.isMine
+        isExplicitOnly = NotificationTitle(rawValue: request.activity)?.isExplicitOnly ?? false
+        isHidden = !isMine && NotificationTitle.isHidden(activity: request.activity, explicit: explicit)
+        let activity = isHidden ? NotificationTitle.censoredPhrase : request.activity
 
         guard group.isDirectGroup else {
             title = group.name
             directionCharm = nil
-            detail = "\(request.initiatedBy) \(request.activity)"
+            detail = "\(request.initiatedBy) \(activity)"
             return
         }
 
         guard isMine else {
             // The title is already the sender's name, so repeating it in the
             // line beneath would just read "jane doe / jane doe is hungry".
-            detail = request.activity
+            detail = activity
             title = request.initiatedBy
             directionCharm = "direct to you"
             return
@@ -253,7 +358,7 @@ struct RequestPresentation {
         // On one you sent, the title is the person it went *to* — which left
         // the activity with no subject at all ("is hungry"). Naming yourself
         // here matches how a group request reads.
-        detail = "\(request.initiatedBy) \(request.activity)"
+        detail = "\(request.initiatedBy) \(activity)"
 
         // I sent it, so the other member of the pair is who it's addressed to.
         let otherUID = (group.people ?? []).first { $0 != SecureStorage.uid }
@@ -280,17 +385,35 @@ struct RequestCharm: View {
     }
 }
 
+/// Marks an explicit-only request on its card. The do not disturb status
+/// pill's colours (pale red behind, bold dark red on top) so it reads as a
+/// warning without shouting over the artwork.
+struct ExplicitOnlyCharm: View {
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "exclamationmark.bubble.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .symbolRenderingMode(.hierarchical)
+            Text("explicit only")
+                .font(.wtmBold(12, relativeTo: .caption2))
+        }
+        .foregroundStyle(Color.wtmDarkRed)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Color("lightRedOnLight"), in: .capsule)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("explicit only")
+    }
+}
+
 /// The artwork card `BoredRequestTableViewCell` used to draw.
 struct RequestCardView: View {
+    @Environment(\.explicitMode) private var explicit
     let group: FriendGroup
     let request: BoredRequest
 
-    private var activity: NotificationTitle {
-        NotificationTitle(activity: request.activity)
-    }
-
     private var presentation: RequestPresentation {
-        RequestPresentation(group: group, request: request)
+        RequestPresentation(group: group, request: request, explicit: explicit)
     }
 
     var body: some View {
@@ -299,9 +422,8 @@ struct RequestCardView: View {
         // takes its size from the overflowing `scaledToFill` image — so the
         // gradient's dark end and the text were both laid out past the visible
         // 150pt and clipped away, leaving a bare undimmed photo.
-        Image(activity.imageName)
-            .resizable()
-            .scaledToFill()
+        ActivityArtwork(activity: request.activity)
+            .blur(radius: presentation.isHidden ? 24 : 0, opaque: true)
             .frame(maxWidth: .infinity)
             .frame(height: 150)
             .clipped()
@@ -327,8 +449,15 @@ struct RequestCardView: View {
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
-                    if let charm = presentation.directionCharm {
-                        RequestCharm(text: charm)
+                    if presentation.directionCharm != nil || presentation.isExplicitOnly {
+                        HStack(spacing: 6) {
+                            if let charm = presentation.directionCharm {
+                                RequestCharm(text: charm)
+                            }
+                            if presentation.isExplicitOnly {
+                                ExplicitOnlyCharm()
+                            }
+                        }
                     }
                 }
                 .padding(14)
@@ -434,6 +563,7 @@ final class RequestDetailModel {
 }
 
 struct RequestDetailView: View {
+    @Environment(\.explicitMode) private var explicit
     let group: FriendGroup
     let request: BoredRequest
     /// The answer already given from a notification's response button, if this
@@ -469,12 +599,8 @@ struct RequestDetailView: View {
     /// in flight, and from pressing the button after ending has succeeded.
     @State private var isChangingExpiry = false
 
-    private var activity: NotificationTitle {
-        NotificationTitle(activity: request.activity)
-    }
-
     private var presentation: RequestPresentation {
-        RequestPresentation(group: group, request: request)
+        RequestPresentation(group: group, request: request, explicit: explicit)
     }
 
     var body: some View {
@@ -660,9 +786,8 @@ struct RequestDetailView: View {
         // its other children to the image's bounds rather than the visible
         // frame, which is why only the group name showed and the gradient
         // ended in a hard edge instead of fading out.
-        Image(activity.imageName)
-            .resizable()
-            .scaledToFill()
+        ActivityArtwork(activity: request.activity)
+            .blur(radius: presentation.isHidden ? 40 : 0, opaque: true)
             .frame(maxWidth: .infinity)
             // Taller than the content needs, so the artwork reaches down into
             // what was empty page rather than stopping short of the list.
@@ -821,9 +946,13 @@ struct RequestDetailView: View {
 struct ResponseRowView: View {
     let person: BoredRequestUser
 
+    private var category: BoredResponseCategory? {
+        BoredResponseCategory(rawValue: person.responseStatus)
+    }
+
     var body: some View {
         HStack(spacing: 12) {
-            BoredResponseSymbol(category: BoredResponseCategory(rawValue: person.responseStatus), size: 24)
+            BoredResponseSymbol(category: category, size: 24)
                 .frame(width: 30)
 
             VStack(alignment: .leading, spacing: 1) {
@@ -831,7 +960,10 @@ struct ResponseRowView: View {
                     .font(.wtmBold(20, relativeTo: .body))
                     .foregroundStyle(Color.wtmDarkBlue)
                     .lineLimit(1)
-                ExplicitGate(text: person.responseSubstatus) { shown in
+                // Someone who passed on an explicit-only request gets the
+                // category's own line here. The comeback they sent was for
+                // the sender's notification.
+                ExplicitGate(text: category == .optedOut ? BoredResponseCategory.optedOut.headline : person.responseSubstatus) { shown in
                     Text(shown)
                         .font(.wtmThin(12, relativeTo: .caption))
                         .foregroundStyle(Color.wtmSecondaryLabel)
@@ -1087,7 +1219,7 @@ struct CustomResponseView: View {
 
     private var categoryPicker: some View {
         HStack(spacing: 8) {
-            ForEach(BoredResponseCategory.allCases) { option in
+            ForEach(BoredResponseCategory.customCategories) { option in
                 Button {
                     category = option
                 } label: {

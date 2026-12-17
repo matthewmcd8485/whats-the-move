@@ -122,13 +122,16 @@ struct SwooshView: View {
         // Resolve the activity artwork before writing anything. The URL gets
         // stored on each bored request so the push fan-out can attach it to the
         // notification without having to reach into Storage itself.
+        //
+        // The artwork is a nice-to-have, so a missing or unreachable image
+        // sends the request without one rather than not at all. The server
+        // only attaches an https URL, so an empty string means "no picture".
         let imageURL: String
         do {
             imageURL = try await StaticImageURLCache.shared.url(imageName: mood.rawValue, collection: "mood images")
         } catch {
-            print("error retrieving image URL: \(error)")
-            fail(title: "couldn't send", message: ExplicitMode.flair("there was a problem sending your bored request. please try again.", "your bored request shit the bed. try again."))
-            return
+            Log.database.error("no artwork for \(mood.rawValue, privacy: .public), sending without it: \(error.localizedDescription, privacy: .public)")
+            imageURL = ""
         }
 
         var didCreateRequest = false

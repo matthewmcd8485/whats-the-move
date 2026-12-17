@@ -40,11 +40,20 @@ enum PhoneNumbers {
     /// their number yet — that's the whole point of those screens.
     static var defaultRegion: String {
         if let mine = SecureStorage.phoneNumber,
-           let region = parse(mine, region: PhoneNumberKit.defaultRegionCode())?.regionID {
+           let region = parse(mine, region: deviceRegion)?.regionID {
             return region
         }
-        return PhoneNumberKit.defaultRegionCode()
+        return deviceRegion
     }
+
+    /// The device's region, read straight from the locale.
+    ///
+    /// `PhoneNumberKit.defaultRegionCode()` asks CoreTelephony for the SIM's
+    /// country first, but `CTCarrier` has returned nothing since iOS 16, so it
+    /// always ends up at the locale anyway. Going via CoreTelephony only cost
+    /// an XPC round-trip per call, which on the simulator (no telephony
+    /// service at all) logged a burst of connection errors every time.
+    private static let deviceRegion = Locale.current.region?.identifier ?? "US"
 
     // MARK: - Reading a number
 

@@ -60,6 +60,11 @@ struct ScreenScaffold<Content: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, WTMLayout.sideMargin)
                     .padding(.top, 4)
+                    // Most subtitles have a clean and an explicit version, so
+                    // flipping explicit mode swaps the copy in place. A fade
+                    // keeps that from looking like a glitch.
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.35), value: subtitle)
             }
 
             content
@@ -701,6 +706,29 @@ extension View {
         overlay { Color.black.opacity(opacity) }
     }
 
+}
+
+// MARK: - Activity artwork
+
+/// The artwork behind a received bored request, looked up from the activity
+/// string stored on it.
+///
+/// A request can come from a newer version of the app, with an activity this
+/// build has never heard of. The caption is written from the raw string, so it
+/// still reads correctly. Only the image would be missing, so those requests
+/// get a plain card rather than borrowing some other activity's photo.
+struct ActivityArtwork: View {
+    let activity: String
+
+    var body: some View {
+        if let mood = NotificationTitle(rawValue: activity) {
+            Image(mood.imageName)
+                .resizable()
+                .scaledToFill()
+        } else {
+            Color.wtmSecondaryBackground
+        }
+    }
 }
 
 // MARK: - Banner fade

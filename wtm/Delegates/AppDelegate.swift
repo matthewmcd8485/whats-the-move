@@ -18,8 +18,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate, MessagingDelegate {
     let gcmMessageIDKey = "gcm.message_id"
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
-        
+        // Firebase logs at "notice" by default, which fills the console with
+        // banners (SDK versions, the Messaging swizzling notice, App Check
+        // failing on the simulator). Errors still come through.
+        FirebaseConfiguration.shared.setLoggerLevel(.error)
         FirebaseApp.configure()
         Messaging.messaging().delegate = self
 
@@ -44,20 +46,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate, MessagingDelegate {
         UserDefaults.standard.set(value, forKey: "version_preference")
     }
 
-    // MARK: UISceneSession Lifecycle
-
-    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
-        // Called when a new scene session is being created.
-        // Use this method to select a configuration to create the new scene with.
-        return UISceneConfiguration(name: "Default Configuration", sessionRole: connectingSceneSession.role)
-    }
-    
-    func application(_ application: UIApplication, didDiscardSceneSessions sceneSessions: Set<UISceneSession>) {
-        // Called when the user discards a scene session.
-        // If any sessions were discarded while the application was not running, this will be called shortly after application:didFinishLaunchingWithOptions.
-        // Use this method to release any resources that were specific to the discarded scenes, as they will not return.
-    }
-    
     // MARK: - Notifications
     // The APNs device token arrives here, asynchronously, some time after
     // `registerForRemoteNotifications()` was called. Firebase's app-delegate

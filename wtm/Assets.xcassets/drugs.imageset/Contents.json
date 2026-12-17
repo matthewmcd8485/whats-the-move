@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "drugs.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
