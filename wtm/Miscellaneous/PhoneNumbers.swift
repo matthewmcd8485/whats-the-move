@@ -25,8 +25,9 @@ enum PhoneNumbers {
     /// Reading the metadata is the expensive part of this library and it's
     /// immutable once loaded, so one instance is shared. Parsing doesn't
     /// mutate it — the library's own batch parser runs `concurrentPerform`
-    /// against a single instance.
-    nonisolated(unsafe) private static let utility = PhoneNumberKit()
+    /// against a single instance. Also handed to the phone number field, which
+    /// would otherwise load its own copy every time one appears.
+    nonisolated(unsafe) static let utility = PhoneNumberKit()
 
     // MARK: - Region
 
@@ -139,6 +140,25 @@ enum PhoneNumbers {
         return keys
     }
 
+    /// Whether an account the database returned really owns the number that
+    /// was asked about.
+    ///
+    /// A hit on the canonical key is exact. A hit on the legacy last-10-digit
+    /// key is only a hint: those ten digits mean different numbers in
+    /// different countries (Mexico City's +52 55 1234 5678 and New Jersey's
+    /// +1 551-234-5678 share them), so the account's own number has to agree
+    /// before it's treated as the same person.
+    static func confirms(
+        accountNumber: String,
+        matchedKey: String,
+        canonical: String,
+        region: String = defaultRegion
+    ) -> Bool {
+        guard !canonical.isEmpty else { return false }
+        if matchedKey == canonical { return true }
+        return key(from: accountNumber, region: region) == canonical
+    }
+
     // MARK: -
 
     /// The canonical key, plus the last ten digits when those differ.
@@ -168,5 +188,38 @@ enum PhoneNumbers {
         // doesn't, and refusing a landline here would only refuse the
         // occasional misclassified mobile.
         return try? utility.parse(trimmed, withRegion: region, ignoreType: true)
+    }
+}
+
+// MARK: - Privacy
+
+/// Whether your number is left off your profile when other people look at it,
+/// friends included. Mirrored in UserDefaults so settings can draw the switch
+/// without a round trip, same as explicit mode.
+enum PhoneNumberPrivacy {
+    static let defaultsKey = "hidesPhoneNumber"
+
+    static var isHidden: Bool { UserDefaults.standard.bool(forKey: defaultsKey) }
+
+    /// Saves the preference locally and to your profile. The local copy is put
+    /// back if the write fails, so the two never disagree.
+    static func set(hidden: Bool) async throws {
+        let previous = isHidden
+        UserDefaults.standard.set(hidden, forKey: defaultsKey)
+        guard let uid = SecureStorage.uid else { return }
+        do {
+            try await DatabaseManager.shared.updateUserHidesPhoneNumber(uid: uid, hidden: hidden) { error in
+                // Rejected after we'd already called it saved. Put the switch
+                // back, unless it's been flipped again since.
+                Log.database.error("Phone privacy write rejected late: \(error.localizedDescription, privacy: .public)")
+                Task { @MainActor in
+                    guard isHidden == hidden else { return }
+                    UserDefaults.standard.set(previous, forKey: defaultsKey)
+                }
+            }
+        } catch {
+            UserDefaults.standard.set(previous, forKey: defaultsKey)
+            throw error
+        }
     }
 }

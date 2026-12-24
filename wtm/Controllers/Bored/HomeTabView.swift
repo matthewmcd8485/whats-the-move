@@ -18,7 +18,9 @@ import SwiftUI
 
 enum HomeRoute: Hashable {
     case activity
-    case recipients(NotificationTitle)
+    /// Making a request from scratch, in explicit mode.
+    case custom
+    case recipients(BoredActivity)
     case sending(SendRequest)
 }
 
@@ -31,7 +33,7 @@ enum HomeRoute: Hashable {
 /// Hashable, and a fresh id per send is all the path needs to tell routes apart.
 struct SendRequest: Hashable {
     let id = UUID()
-    let mood: NotificationTitle
+    let mood: BoredActivity
     let groups: [SelectableGroup]
     let individuals: [Friend]
     let options: BoredSendOptions
@@ -59,7 +61,12 @@ struct HomeTabView: View {
     private func destination(for route: HomeRoute) -> some View {
         switch route {
         case .activity:
-            ActivityView(onSelect: { path.append(.recipients($0)) })
+            ActivityView(
+                onSelect: { path.append(.recipients($0)) },
+                onMakeOwn: { path.append(.custom) }
+            )
+        case .custom:
+            CustomRequestView(onNext: { path.append(.recipients($0)) })
         case .recipients(let mood):
             FriendSelectionView(mood: mood) { groups, friends, options in
                 path.append(.sending(SendRequest(

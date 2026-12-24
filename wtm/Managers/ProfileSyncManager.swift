@@ -69,6 +69,7 @@ final class ProfileSyncManager {
         defaults.set(user.profileImageURL, forKey: "profileImageURL")
         defaults.set(user.joinedTime, forKey: "joinedTime")
         defaults.set(user.explicit, forKey: "explicit")
+        defaults.set(user.hidesPhoneNumber, forKey: PhoneNumberPrivacy.defaultsKey)
         defaults.set(user.tips, forKey: Self.tipCountKey)
         Handles.mine = user.handle
     }

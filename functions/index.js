@@ -35,6 +35,9 @@
  * - `setHandle` (callable) — claims, changes or drops a handle. The only
  *   way one gets written: the rules refuse `Handle` from the app, so the
  *   blocked-words and uniqueness checks here can't be skipped.
+ *
+ * - `deleteEmptyGroup` (group update) — once the last member leaves a group,
+ *   deletes it and every bored request sent to it.
  */
 
 const { initializeApp } = require("firebase-admin/app");
@@ -82,6 +85,8 @@ const REQUEST_FIELDS = {
   activity: "Activity",
   timeSensitive: "Time Sensitive",
   imageURL: "Image URL",
+  // True on a request the sender made from scratch. See `FirestoreKeys.BoredRequest.custom`.
+  custom: "Custom",
   // Everyone the request was addressed to, the initiator included. Frozen at
   // send time: someone added to the group afterwards wasn't invited to this
   // one, and shouldn't have it appear after the fact.
@@ -369,7 +374,10 @@ exports.fanOutBoredRequest = onDocumentCreated(
     // mode on. Everyone else is told it's "something naughty", without the
     // artwork or the one-tap reply buttons: the app keeps it blurred until
     // they turn explicit mode on or pass on it.
-    const isExplicitOnly = EXPLICIT_ONLY_ACTIVITIES.has(activity);
+    // A homemade request is explicit-only whatever it says: nobody vets its
+    // words or its picture. Matches `BoredRequest.isExplicitOnly` in the app.
+    const isCustom = data[REQUEST_FIELDS.custom] === true;
+    const isExplicitOnly = isCustom || EXPLICIT_ONLY_ACTIVITIES.has(activity);
     const audiences = isExplicitOnly
       ? [
           { tokens: tokens.filter((t) => explicitTokens.has(t)), censored: false },
@@ -928,5 +936,58 @@ exports.notifyAddedToGroup = onDocumentUpdatedWithAuthContext(
     });
 
     await clearStaleTokens(db, response, tokens, tokenToUID);
+  },
+);
+
+// MARK: - Last person left a group
+
+/**
+ * Deletes a group once its last member leaves, along with every bored request
+ * that was sent to it.
+ *
+ * Leaving is an `arrayRemove` on `People`, and the rules only let members read
+ * or write a group, so a group with nobody in it is unreachable for good. The
+ * rules also refuse deletes from the app, which is why this happens here, where
+ * the Admin SDK bypasses them.
+ *
+ * Requests carry their own frozen `Recipients`, so someone who left could
+ * still see an open one in their requests tab. Those are deleted too, expired
+ * ones included: the TTL policy would get to them eventually, but there's no
+ * reason to keep them around for a group that no longer exists.
+ *
+ * Only fires on the transition from non-empty to empty, so an admin edit to an
+ * already-empty group doesn't run it again.
+ */
+exports.deleteEmptyGroup = onDocumentUpdated(
+  { document: `${COLLECTIONS.friendGroups}/{groupId}`, region: REGION },
+  async (event) => {
+    const before = event.data && event.data.before ? event.data.before.data() : null;
+    const after = event.data && event.data.after ? event.data.after.data() : null;
+    if (!before || !after) return;
+
+    const beforePeople = Array.isArray(before[GROUP_FIELDS.people]) ? before[GROUP_FIELDS.people] : [];
+    const afterPeople = Array.isArray(after[GROUP_FIELDS.people]) ? after[GROUP_FIELDS.people] : [];
+    if (beforePeople.length === 0 || afterPeople.length > 0) return;
+
+    const groupId = event.params.groupId;
+    const db = getFirestore();
+
+    const requests = await db
+      .collection(COLLECTIONS.boredRequests)
+      .where(REQUEST_FIELDS.groupIdentifier, "==", groupId)
+      .get();
+
+    // Requests go first: if this dies partway through, the group is still
+    // there to show the cleanup didn't finish, rather than requests pointing
+    // at a group that's already gone.
+    const writer = db.bulkWriter();
+    for (const doc of requests.docs) {
+      writer.delete(doc.ref);
+    }
+    await writer.close();
+
+    await db.collection(COLLECTIONS.friendGroups).doc(groupId).delete();
+
+    logger.info("Deleted empty group", { groupId, requestsDeleted: requests.size });
   },
 );

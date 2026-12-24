@@ -48,19 +48,125 @@ final class ImportContactsModel {
     /// none of your contacts are here.
     var alreadyFriends = 0
 
-    func load() async {
-        isLoading = true
-        matches = []
-        alreadyFriends = 0
+    /// What the last load worked out, kept for the life of the process so
+    /// reopening the screen shows the previous list straight away and only
+    /// redoes the expensive steps whose inputs actually moved.
+    private struct Cache {
+        let access: Access
+        let myKey: String
+        /// The address book's change token when it was read. Equal tokens
+        /// mean nothing in Contacts changed, so the read and the parse can
+        /// be skipped entirely.
+        let historyToken: Data?
+        let contacts: [ContactSnapshot]
+        /// The keys sent to the server and what came back for them.
+        let lookedUp: Set<String>
+        let accountsByKey: [String: User]
+        let fetchedAt: Date
+    }
+
+    private static var cache: Cache?
+
+    /// How long a server answer is trusted when the address book hasn't
+    /// changed. Short enough that someone who just joined shows up soon,
+    /// long enough that bouncing in and out of the screen costs nothing.
+    private static let lookupLifetime: TimeInterval = 5 * 60
+
+    /// - Parameter force: skips both the change-token and lookup-age checks.
+    ///   Used after the access picker, which can widen what's visible
+    ///   without the address book itself changing.
+    func load(force: Bool = false) async {
+        guard await resolveAccess() else {
+            matches = []
+            alreadyFriends = 0
+            isLoading = false
+            return
+        }
+
+        let region = PhoneNumbers.defaultRegion
+        let myKey = PhoneNumbers.key(from: SecureStorage.phoneNumber ?? "", region: region)
+
+        // A cache from a different grant or a different account describes a
+        // different list, so it's neither shown nor reused.
+        let cached = Self.cache.flatMap { $0.access == access && $0.myKey == myKey ? $0 : nil }
+
+        if let cached {
+            // Show the last answer immediately; anything below only replaces
+            // it if something changed.
+            apply(contacts: cached.contacts, accountsByKey: cached.accountsByKey, myKey: myKey)
+            isLoading = false
+        } else {
+            isLoading = true
+            matches = []
+            alreadyFriends = 0
+        }
         defer { isLoading = false }
 
-        guard await resolveAccess() else { return }
+        // Taken before reading so an edit made mid-read leaves the stored
+        // token behind, and the next visit reads again.
+        let token = CNContactStore().currentHistoryToken
 
-        // Read off the main actor, and with it the parsing: an address book
-        // is a few thousand numbers and each one has to be read against a
-        // country's numbering plan before it can be compared to anything.
-        let region = PhoneNumbers.defaultRegion
-        let contacts = await Task.detached { () -> [ContactSnapshot] in
+        let contacts: [ContactSnapshot]
+        if !force, let cached, let token, cached.historyToken == token {
+            contacts = cached.contacts
+        } else {
+            contacts = await Self.readContacts(region: region)
+        }
+
+        // The matching happens server-side now. This used to download every
+        // account in the database and compare locally, which cost a read per
+        // account per import; the `findUsersByPhone` function returns only the
+        // numbers that actually belong to someone.
+        //
+        // Every key for your own number is left out, not just the canonical
+        // one: the legacy last-10-digit key still matched your own account,
+        // which is how you ended up listed as someone to add.
+        let myKeys = PhoneNumbers.matchKeys(for: SecureStorage.phoneNumber ?? "", region: region)
+        let keys = Set(contacts.flatMap(\.keys)).subtracting(myKeys)
+
+        let accountsByKey: [String: User]
+        let fetchedAt: Date
+        if !force, let cached, cached.lookedUp == keys,
+           Date().timeIntervalSince(cached.fetchedAt) < Self.lookupLifetime {
+            accountsByKey = cached.accountsByKey
+            fetchedAt = cached.fetchedAt
+        } else if keys.isEmpty {
+            accountsByKey = [:]
+            fetchedAt = .now
+        } else {
+            do {
+                let found = try await DatabaseManager.shared.findUsers(matchKeys: Array(keys))
+                accountsByKey = Dictionary(
+                    found.map { ($0.phoneKey, $0.profile) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                fetchedAt = .now
+            } catch {
+                Log.database.error("error matching contacts: \(error.localizedDescription, privacy: .public)")
+                // A list already on screen beats an error that dismisses it;
+                // only a cold load with nothing to show reports the failure.
+                if cached == nil { failed = true }
+                return
+            }
+        }
+
+        Self.cache = Cache(
+            access: access,
+            myKey: myKey,
+            historyToken: token,
+            contacts: contacts,
+            lookedUp: keys,
+            accountsByKey: accountsByKey,
+            fetchedAt: fetchedAt
+        )
+        apply(contacts: contacts, accountsByKey: accountsByKey, myKey: myKey)
+    }
+
+    /// Reads and parses the address book off the main actor: it's a few
+    /// thousand numbers and each one has to be read against a country's
+    /// numbering plan before it can be compared to anything.
+    private static func readContacts(region: String) async -> [ContactSnapshot] {
+        await Task.detached { () -> [ContactSnapshot] in
             let entries = PhoneContacts.getContacts(filter: .message).flatMap { contact in
                 contact.phoneNumbers.compactMap { number -> (name: String, raw: String)? in
                     let raw = number.value.stringValue
@@ -77,30 +183,27 @@ final class ImportContactsModel {
                 return ContactSnapshot(name: entry.name, keys: keys)
             }
         }.value
+    }
 
-        guard !contacts.isEmpty else { return }
+    /// Builds the visible list from contacts and the accounts they matched.
+    /// Always rerun, even from cache, because the friends filter depends on
+    /// who was added since the last load.
+    private func apply(contacts: [ContactSnapshot], accountsByKey: [String: User], myKey: String) {
+        alreadyFriends = 0
 
-        // The matching happens server-side now. This used to download every
-        // account in the database and compare locally, which cost a read per
-        // account per import; the `findUsersByPhone` function returns only the
-        // numbers that actually belong to someone.
-        let myKey = PhoneNumbers.key(from: SecureStorage.phoneNumber ?? "", region: region)
-        let keys = Array(Set(contacts.flatMap(\.keys))).filter { $0 != myKey }
+        let region = PhoneNumbers.defaultRegion
+        let myUID = SecureStorage.uid
 
-        guard !keys.isEmpty else { return }
-
-        let accountsByKey: [String: User]
-        do {
-            let found = try await DatabaseManager.shared.findUsers(matchKeys: keys)
-            accountsByKey = Dictionary(
-                found.map { ($0.phoneKey, $0.profile) },
-                uniquingKeysWith: { first, _ in first }
-            )
-        } catch {
-            Log.database.error("error matching contacts: \(error.localizedDescription, privacy: .public)")
-            failed = true
-            return
-        }
+        // Friends are recognised by number as well as by uid, so someone who
+        // re-made their account (new uid, same phone) doesn't reappear as a
+        // stranger. Stored numbers come in mixed formats, hence the parse.
+        let friends = LocalCacheManager.shared.cachedFriendUsers(excluding: myUID)
+        let friendUIDs = Set(friends.map(\.uid))
+        let friendKeys = Set(
+            friends.map(\.phoneNumber)
+                .filter { !$0.isEmpty }
+                .map { PhoneNumbers.key(from: $0, region: region) }
+        )
 
         // Walked in contact order rather than over the results, so each match
         // is labelled with the name from the person's own address book instead
@@ -112,20 +215,43 @@ final class ImportContactsModel {
             // A contact carries more than one key while accounts are still
             // being moved onto the new scheme; whichever one the account
             // answered to identifies it.
-            guard let key = contact.keys.first(where: { accountsByKey[$0] != nil }),
+            //
+            // The first key is the contact's canonical one. A hit on the
+            // legacy one can only be a document still keyed by its last ten
+            // digits, which says nothing about its country, so the account's
+            // own number has to agree before it's labelled as this contact.
+            guard let canonical = contact.keys.first,
+                  let key = contact.keys.first(where: { candidate in
+                      guard let account = accountsByKey[candidate] else { return false }
+                      return PhoneNumbers.confirms(
+                          accountNumber: account.phoneNumber,
+                          matchedKey: candidate,
+                          canonical: canonical,
+                          region: region
+                      )
+                  }),
                   let account = accountsByKey[key],
                   seen.insert(account.uid).inserted
             else { continue }
 
+            let accountKey = PhoneNumbers.key(from: account.phoneNumber, region: region)
+
+            // Yourself, if you're saved in your own contacts. Checked by uid
+            // too, in case the stored number and the keychain one disagree.
+            if account.uid == myUID || (!myKey.isEmpty && accountKey == myKey) { continue }
+
             // The screen offers people to add, and the subtitle promises as
-            // much, but every match was listed — so existing friends filled
-            // the list and tapping one only led to "you're already friends".
-            guard !LocalCacheManager.shared.isCachedFriend(uid: account.uid) else {
+            // much, so existing friends are counted rather than listed.
+            if friendUIDs.contains(account.uid) || friendKeys.contains(accountKey) || friendKeys.contains(key) {
                 alreadyFriends += 1
                 continue
             }
 
-            found.append(Match(id: account.uid, name: contact.name, phoneNumber: account.phoneNumber))
+            found.append(Match(
+                id: account.uid,
+                name: contact.name,
+                phoneNumber: PhoneNumbers.display(account.phoneNumber, region: region)
+            ))
         }
 
         matches = found.sorted { $0.name.sortsBefore($1.name) }
@@ -172,6 +298,7 @@ final class ImportContactsModel {
 
 struct ImportContactsView: View {
     @Environment(\.explicitMode) private var explicit
+    /// Called with the chosen account's uid.
     var onSelect: (String) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
@@ -200,7 +327,7 @@ struct ImportContactsView: View {
         // Lets someone on a partial grant hand over more contacts without a
         // trip to Settings, which is the only other way to widen it.
         .contactAccessPicker(isPresented: $showAccessPicker) { _ in
-            Task { await model.load() }
+            Task { await model.load(force: true) }
         }
         .tint(.wtmDarkBlue)
         .wtmAlert(
@@ -222,7 +349,10 @@ struct ImportContactsView: View {
         } else {
             List(model.matches) { match in
                 Button {
-                    onSelect(match.phoneNumber)
+                    // By uid: the account is already known, and re-parsing
+                    // its stored number for a fresh lookup is what failed on
+                    // older accounts saved in a different format.
+                    onSelect(match.id)
                 } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 1) {

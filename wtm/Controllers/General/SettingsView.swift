@@ -9,6 +9,7 @@ import FirebaseAuth
 struct SettingsView: View {
     var onAbout: () -> Void = {}
     var onExplicitMode: () -> Void = {}
+    var onPhonePrivacy: () -> Void = {}
     var onDeleteAccount: () -> Void = {}
     /// Called after Firebase sign-out succeeds; the caller resets the app root.
     var onSignedOut: () -> Void = {}
@@ -19,13 +20,16 @@ struct SettingsView: View {
     /// Only read for the "on" / "off" beside the row; the switch itself lives
     /// on `ExplicitModeSettingsView`.
     @AppStorage(ExplicitMode.defaultsKey) private var explicit = false
+    /// Same again for hiding your number; the switch is on
+    /// `PhonePrivacySettingsView`.
+    @AppStorage(PhoneNumberPrivacy.defaultsKey) private var hidesPhoneNumber = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
 
-                explicitSection.padding(.top, 16)
+                preferencesSection.padding(.top, 16)
                 infoSection.padding(.top, 22)
                 logOutSection.padding(.top, 22)
                 deleteSection
@@ -71,7 +75,7 @@ struct SettingsView: View {
                 .foregroundStyle(Color.wtmDarkBlue)
                 .accessibilityAddTraits(.isHeader)
 
-            Text((explicit ? "fuck with the space-time continuum here." : "make your changes to the space-time continuum here."))
+            Text("make your changes to the space-time continuum here.")
                 .font(.wtmSubtitle)
                 .foregroundStyle(Color.wtmSecondaryLabel)
                 .fixedSize(horizontal: false, vertical: true)
@@ -79,33 +83,44 @@ struct SettingsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// Just the state and a way in: the switch and what it does are a screen
-    /// of their own, so the explanation doesn't crowd the rest of settings.
-    private var explicitSection: some View {
+    /// Just the state of each switch and a way in: the switches and what they
+    /// do are screens of their own, so the explanations don't crowd the rest
+    /// of settings.
+    private var preferencesSection: some View {
         card {
-            Button(action: onExplicitMode) {
-                HStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.bubble")
-                        .font(.system(size: 18, weight: .regular))
-                        .symbolRenderingMode(.hierarchical)
-                        .frame(width: 24)
-                    Text("explicit mode")
-                        .font(.wtmBold(18, relativeTo: .body))
-                    Spacer(minLength: 0)
-                    Text(explicit ? "on" : "off")
-                        .font(.wtmRegular(17, relativeTo: .body))
-                        .foregroundStyle(Color.wtmSecondaryLabel)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.gray)
-                }
-                .foregroundStyle(Color.wtmDarkBlue)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 56)
-                .contentShape(.rect)
+            VStack(spacing: 0) {
+                switchRow(icon: "exclamationmark.bubble", title: "explicit mode", isOn: explicit, action: onExplicitMode)
+                rowDivider
+                switchRow(icon: "phone", title: "hide my number", isOn: hidesPhoneNumber, action: onPhonePrivacy)
             }
-            .buttonStyle(CardRowButtonStyle())
         }
+    }
+
+    /// A row that shows whether a setting is on and opens the screen with
+    /// its switch.
+    private func switchRow(icon: String, title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .frame(width: 24)
+                Text(title)
+                    .font(.wtmBold(18, relativeTo: .body))
+                Spacer(minLength: 0)
+                Text(isOn ? "on" : "off")
+                    .font(.wtmRegular(17, relativeTo: .body))
+                    .foregroundStyle(Color.wtmSecondaryLabel)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.gray)
+            }
+            .foregroundStyle(Color.wtmDarkBlue)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 56)
+            .contentShape(.rect)
+        }
+        .buttonStyle(CardRowButtonStyle())
     }
 
     private var infoSection: some View {
@@ -352,6 +367,97 @@ struct ExplicitModeSettingsView: View {
             } catch {
                 Log.database.error("Failed to clean up explicit content: \(error.localizedDescription, privacy: .public)")
                 showExplicitSaveError = true
+            }
+        }
+    }
+}
+
+// MARK: - Phone number privacy
+
+/// The switch for hiding your number from your profile, a screen down from
+/// settings like explicit mode.
+struct PhonePrivacySettingsView: View {
+    /// Read through `AppStorage` so the switch follows a profile sync that
+    /// lands while this is open.
+    @AppStorage(PhoneNumberPrivacy.defaultsKey) private var hidesPhoneNumber = false
+    @State private var isUpdating = false
+    @State private var showSaveError = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("hide my number")
+                    .font(.wtmLargeTitle)
+                    .foregroundStyle(Color.wtmDarkBlue)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    toggleRow
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.wtmGroupedCard)
+                        .clipShape(RoundedRectangle(cornerRadius: WTMLayout.cardCornerRadius))
+
+                    Text("don't show your phone number on your profile, friends included. smart, given some of the people you've added.\n\nyou will still be searchable by phone number.")
+                        .font(.wtmRegular(13, relativeTo: .footnote))
+                        .foregroundStyle(Color.wtmSecondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                }
+                .padding(.top, 16)
+                .padding(.bottom, 40)
+            }
+            .padding(.horizontal, WTMLayout.sideMargin)
+            .padding(.top, 8)
+        }
+        .background(Color.wtmBackground)
+        .scrollBounceBehavior(.basedOnSize)
+        .tint(.wtmDarkBlue)
+        .wtmAlert(
+            "couldn't save",
+            isPresented: $showSaveError,
+            message: ExplicitMode.flair("we couldn't update your phone number setting. please try again.", "we couldn't update your phone number setting. the internet's being a dick. try again.")
+        )
+    }
+
+    private var toggleRow: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "phone")
+                .font(.system(size: 18, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.wtmDarkBlue)
+                .frame(width: 24)
+            Text("hide my number")
+                .font(.wtmBold(18, relativeTo: .body))
+                .foregroundStyle(Color.wtmDarkBlue)
+            Spacer()
+            if isUpdating {
+                ProgressView()
+            }
+            Toggle("hide my number", isOn: Binding(
+                get: { hidesPhoneNumber },
+                set: { setHidden($0) }
+            ))
+                .labelsHidden()
+                .tint(.wtmDarkBlue)
+                .disabled(isUpdating)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 56)
+    }
+
+    private func setHidden(_ hidden: Bool) {
+        guard hidden != hidesPhoneNumber, !isUpdating else { return }
+        isUpdating = true
+        Task {
+            defer { isUpdating = false }
+            do {
+                // `PhoneNumberPrivacy.set` puts the stored value back on
+                // failure, and the toggle reads it, so it rolls back by itself.
+                try await PhoneNumberPrivacy.set(hidden: hidden)
+            } catch {
+                Log.database.error("Failed to update phone privacy: \(error.localizedDescription, privacy: .public)")
+                showSaveError = true
             }
         }
     }

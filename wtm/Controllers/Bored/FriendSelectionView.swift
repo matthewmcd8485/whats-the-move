@@ -89,7 +89,7 @@ final class FriendSelectionViewModel {
 
 struct FriendSelectionView: View {
     @Environment(\.explicitMode) private var explicit
-    let mood: NotificationTitle
+    let mood: BoredActivity
     /// Set when the flow started from a friend or group screen rather than
     /// from the home tab.
     var preselection: BoredPreselection?

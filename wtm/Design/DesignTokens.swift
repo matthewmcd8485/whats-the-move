@@ -126,6 +126,11 @@ extension Color {
     /// light mode, bright enough to read on the dark one.
     static let wtmTipStar = Color(red: 0.92, green: 0.68, blue: 0.13)
 
+    /// The "important" charm's fill: a vivid orange, the same punch as the
+    /// red "explicit only" charm beside it. Deeper than the system orange so
+    /// its white label holds about 3:1, but not so deep it reads as brown.
+    static let wtmImportantOrange = Color(red: 0.96, green: 0.43, blue: 0)
+
     static let wtmDarkGreen = Color("darkGreenOnLight")
     static let wtmDarkYellow = Color("darkYellowOnLight")
     static let wtmDarkRed = Color("darkRedOnLight")

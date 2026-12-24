@@ -60,6 +60,8 @@
 		C988D528268FD79A00CAEA8E /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C988D527268FD79A00CAEA8E /* UserNotificationsUI.framework */; };
 		C988D52B268FD79A00CAEA8E /* NotificationViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C988D52A268FD79A00CAEA8E /* NotificationViewController.swift */; };
 		C988D532268FD79A00CAEA8E /* WTM Notification Content Extension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = C988D524268FD79A00CAEA8E /* WTM Notification Content Extension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		C99FD4B430DCDC19004EF9C7 /* BoredActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C99FD4B330DCDC19004EF9C7 /* BoredActivity.swift */; };
+		C99FD4B630DCDCE0004EF9C7 /* CustomRequestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C99FD4B530DCDCE0004EF9C7 /* CustomRequestView.swift */; };
 		C9CD502A2FD38B0A003DE6A4 /* FirestoreKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CD50292FD38B0A003DE6A4 /* FirestoreKeys.swift */; };
 		C9CD502C2FD38D24003DE6A4 /* SecureStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CD502B2FD38D24003DE6A4 /* SecureStorage.swift */; };
 		C9CD502E2FD393A2003DE6A4 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9CD502D2FD393A2003DE6A4 /* Log.swift */; };
@@ -212,6 +214,8 @@
 		C988D527268FD79A00CAEA8E /* UserNotificationsUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UserNotificationsUI.framework; path = System/Library/Frameworks/UserNotificationsUI.framework; sourceTree = SDKROOT; };
 		C988D52A268FD79A00CAEA8E /* NotificationViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationViewController.swift; sourceTree = "<group>"; };
 		C988D52F268FD79A00CAEA8E /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		C99FD4B330DCDC19004EF9C7 /* BoredActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoredActivity.swift; sourceTree = "<group>"; };
+		C99FD4B530DCDCE0004EF9C7 /* CustomRequestView.swift */ = {isa = PBXFileReference; path = CustomRequestView.swift; sourceTree = "<group>"; };
 		C9CD50292FD38B0A003DE6A4 /* FirestoreKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirestoreKeys.swift; sourceTree = "<group>"; };
 		C9CD502B2FD38D24003DE6A4 /* SecureStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecureStorage.swift; sourceTree = "<group>"; };
 		C9CD502D2FD393A2003DE6A4 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Log.swift; sourceTree = "<group>"; };
@@ -410,6 +414,7 @@
 				C9CD50462FD4FE99003DE6A4 /* ActivityView.swift */,
 				C9CD50482FD4FEAF003DE6A4 /* HomeScreenView.swift */,
 				C975E2693058EEEE002C84A8 /* HomeTabView.swift */,
+				C99FD4B530DCDCE0004EF9C7 /* CustomRequestView.swift */,
 			);
 			path = Bored;
 			sourceTree = "<group>";
@@ -597,6 +602,7 @@
 				C9F43E762FD3245D004B1F1C /* FriendRequest.swift */,
 				C9F43E7A2FD3245D004B1F1C /* SelectableGroup.swift */,
 				C9F43E7C2FD3245D004B1F1C /* User.swift */,
+				C99FD4B330DCDC19004EF9C7 /* BoredActivity.swift */,
 			);
 			path = Structs;
 			sourceTree = "<group>";
@@ -952,6 +958,7 @@
 				C94B40C0305AC1D60054E34F /* ExtendRequestView.swift in Sources */,
 				C975E2603058EED7002C84A8 /* PictureEditView.swift in Sources */,
 				C9F447072FD3245D004B1F1C /* UIColor.swift in Sources */,
+				C99FD4B430DCDC19004EF9C7 /* BoredActivity.swift in Sources */,
 				C95AB34E305E32BE00B3865D /* ProfileHero.swift in Sources */,
 				C9CD50322FD39B1E003DE6A4 /* AboutThisAppView.swift in Sources */,
 				C975E2543058EEBE002C84A8 /* PhoneNumberFieldView.swift in Sources */,
@@ -986,6 +993,7 @@
 				C9CD50342FD3A833003DE6A4 /* Status.swift in Sources */,
 				C975E2683058EEEA002C84A8 /* RequestsTabView.swift in Sources */,
 				C9F44BBC2FD3245D004B1F1C /* Data.swift in Sources */,
+				C99FD4B630DCDCE0004EF9C7 /* CustomRequestView.swift in Sources */,
 				C9CD50472FD4FE99003DE6A4 /* ActivityView.swift in Sources */,
 				C95AB350305F69FA00B3865D /* AvatarCache.swift in Sources */,
 				C9F44BBD2FD3245D004B1F1C /* FriendGroup.swift in Sources */,

@@ -7,7 +7,10 @@ import SwiftUI
 
 struct ActivityView: View {
     @Environment(\.explicitMode) private var explicit
-    var onSelect: (NotificationTitle) -> Void = { _ in }
+    var onSelect: (BoredActivity) -> Void = { _ in }
+    /// Opens the composer for a request made from scratch. Only offered with
+    /// explicit mode on.
+    var onMakeOwn: () -> Void = {}
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -39,6 +42,10 @@ struct ActivityView: View {
                             .padding(.top, 12)
                             .accessibilityAddTraits(.isHeader)
 
+                        // Leads the section: it's the one thing here that
+                        // isn't on anyone else's list.
+                        makeYourOwnTile
+
                         grid(explicitOnly)
                     }
                 }
@@ -53,13 +60,49 @@ struct ActivityView: View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(moods) { mood in
                 Button {
-                    onSelect(mood)
+                    onSelect(.preset(mood))
                 } label: {
                     tile(mood: mood)
                 }
                 .buttonStyle(.plain)
             }
         }
+    }
+
+    /// Full width and moving, so it reads as a different kind of thing from
+    /// the photo tiles beneath it rather than one more activity.
+    private var makeYourOwnTile: some View {
+        Button(action: onMakeOwn) {
+            HStack(spacing: 16) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 30, weight: .regular))
+                    .symbolRenderingMode(.hierarchical)
+                    .symbolEffect(.wiggle.up.byLayer, options: .repeat(.periodic(delay: 3)))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("make your own")
+                        .font(.wtmBold(22, relativeTo: .title3))
+                    Text("your words. your pic. your problem.")
+                        .font(.wtmRegular(14, relativeTo: .subheadline))
+                        .opacity(0.9)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: 110)
+            .background { HomemadeArtwork(vibe: .purple, animated: true) }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("make your own request")
     }
 
     @ViewBuilder

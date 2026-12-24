@@ -24,6 +24,20 @@ enum RequestsTabRoute: Hashable {
     case detail(requestID: String, notifiedResponse: BoredResponseChoice? = nil)
     case friendDetail(uid: String, name: String)
     case verify(phoneNumber: String)
+    /// A group, opened from the profile of someone who's in it.
+    case group(groupID: String)
+}
+
+extension RequestsTabRoute: NavigationRoute {
+    /// A request is the same screen whatever answer came with it, and a
+    /// profile is the same screen whatever name it was opened under.
+    func showsSameScreen(as other: RequestsTabRoute) -> Bool {
+        switch (self, other) {
+        case (.detail(let a, _), .detail(let b, _)): a == b
+        case (.friendDetail(let a, _), .friendDetail(let b, _)): a == b
+        default: self == other
+        }
+    }
 }
 
 // MARK: - Root
@@ -36,8 +50,6 @@ struct RequestsTabView: View {
     /// A hidden explicit-only request that was just tapped, while asking
     /// whether to turn explicit mode on or pass on it.
     @State private var gatedItem: OpenRequestsModel.Item?
-    @State private var notice: (title: String, message: String)?
-    @State private var showNotice = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -51,23 +63,7 @@ struct RequestsTabView: View {
         }
         .tint(.wtmDarkBlue)
         .task(id: deepLinks.boredRequest) { await openNotifiedRequest() }
-        .wtmAlert(
-            "something naughty",
-            item: $gatedItem,
-            message: { item in
-                "\(item.request.initiatedBy.lowercased()) sent you something that's explicit mode only.\n\nturn it on to see what they're up to, or pass and send them a little something back."
-            },
-            actions: { item in
-                [
-                    WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitMode(thenOpen: item) },
-                    WTMAlertAction("not my thing", systemImage: BoredResponseCategory.optedOut.compactIconName, color: BoredResponseCategory.optedOut.color) {
-                        optOut(of: item)
-                    },
-                    WTMAlertAction("cancel")
-                ]
-            }
-        )
-        .wtmAlert(notice?.title ?? "", isPresented: $showNotice, message: notice?.message)
+        .explicitRequestGate(item: $gatedItem) { path.navigate(to: .detail(requestID: $0.id)) }
     }
 
     /// Opens a request, unless it's explicit-only and you have explicit mode
@@ -79,7 +75,111 @@ struct RequestsTabView: View {
             gatedItem = item
             return
         }
-        path.append(.detail(requestID: item.id, notifiedResponse: notifiedResponse))
+        path.navigate(to: .detail(requestID: item.id, notifiedResponse: notifiedResponse))
+    }
+
+    /// Opens the request a notification pointed at.
+    ///
+    /// The list may not have loaded yet — tapping a push launches the app
+    /// straight into this — so fetch before concluding the request isn't there.
+    private func openNotifiedRequest() async {
+        guard let target = deepLinks.boredRequest else { return }
+
+        if !model.items.contains(where: { $0.id == target.requestID }) {
+            await model.load()
+        }
+
+        // Found or not, the link has been acted on. Leaving it set would push
+        // the same request again on every return to this tab.
+        deepLinks.clearBoredRequest()
+
+        guard let item = model.items.first(where: { $0.id == target.requestID }) else {
+            Log.push.info("the request a notification pointed at is no longer open")
+            return
+        }
+
+        // Clears the stack rather than appending to it: a second push
+        // shouldn't stack requests on top of each other.
+        path = []
+        open(item, notifiedResponse: target.chosenResponse)
+    }
+
+    @ViewBuilder
+    private func destination(for route: RequestsTabRoute) -> some View {
+        switch route {
+        case .detail(let requestID, let notifiedResponse):
+            if let item = model.items.first(where: { $0.id == requestID }) {
+                RequestDetailView(
+                    group: item.group,
+                    request: item.request,
+                    notifiedResponse: notifiedResponse,
+                    onOpenFriend: { path.navigate(to: .friendDetail(uid: $0.uid, name: $0.name)) },
+                    onOpenStranger: { path.navigate(to: .verify(phoneNumber: $0.phoneNumber)) },
+                    // Popped before the item goes, so this destination isn't
+                    // rebuilt against a request that no longer exists.
+                    onExpired: {
+                        path.removeAll()
+                        model.remove(requestID: requestID)
+                    },
+                    onExtended: { model.updateExpiry(requestID: requestID, to: $0) }
+                )
+            }
+        case .friendDetail(let uid, let name):
+            FriendDetailView(
+                uid: uid,
+                name: name,
+                openRequests: model,
+                onOpenRequest: { path.navigate(to: .detail(requestID: $0.id)) },
+                onOpenGroup: { path.navigate(to: .group(groupID: $0.groupID)) }
+            )
+        case .verify(let phoneNumber):
+            FriendVerifyView(phoneNumber: phoneNumber, onFinished: { path.removeLast() })
+        case .group(let groupID):
+            GroupDetailView(
+                groupID: groupID,
+                openRequests: model,
+                onOpenRequest: { path.navigate(to: .detail(requestID: $0.id)) },
+                onOpenFriend: { path.navigate(to: .friendDetail(uid: $0.uid, name: $0.name)) },
+                onOpenStranger: { path.navigate(to: .verify(phoneNumber: $0.phoneNumber)) }
+            )
+        }
+    }
+}
+
+// MARK: - Explicit gate
+
+/// Stands between an explicit-only request and someone with explicit mode off:
+/// rather than opening it, asks whether to turn explicit mode on or pass on it.
+/// Shared by everywhere a request can be opened from, so none of them can skip
+/// the question.
+private struct ExplicitRequestGate: ViewModifier {
+    /// The hidden request that was tapped, while the question is up.
+    @Binding var item: OpenRequestsModel.Item?
+    /// Opens the request, once explicit mode is on.
+    let onOpen: (OpenRequestsModel.Item) -> Void
+
+    @State private var notice: (title: String, message: String)?
+    @State private var showNotice = false
+
+    func body(content: Content) -> some View {
+        content
+            .wtmAlert(
+                "something naughty",
+                item: $item,
+                message: { item in
+                    "\(item.request.initiatedBy.lowercased()) sent you something that's explicit mode only.\n\nturn it on to see what they're up to, or pass and send them a little something back."
+                },
+                actions: { item in
+                    [
+                        WTMAlertAction("turn on explicit mode", style: .primary) { enableExplicitMode(thenOpen: item) },
+                        WTMAlertAction("not my thing", systemImage: BoredResponseCategory.optedOut.compactIconName, color: BoredResponseCategory.optedOut.color) {
+                            optOut(of: item)
+                        },
+                        WTMAlertAction("cancel")
+                    ]
+                }
+            )
+            .wtmAlert(notice?.title ?? "", isPresented: $showNotice, message: notice?.message)
     }
 
     private func enableExplicitMode(thenOpen item: OpenRequestsModel.Item) {
@@ -89,7 +189,7 @@ struct RequestsTabView: View {
                 // Done before opening, so the request screen loads you as
                 // "no response" rather than still opted out.
                 await clearOptOut(on: item)
-                path.append(.detail(requestID: item.id))
+                onOpen(item)
             } catch {
                 Log.database.error("Failed to turn on explicit mode: \(error.localizedDescription, privacy: .public)")
                 notify("couldn't save", "we couldn't turn on explicit mode. please try again.")
@@ -137,58 +237,61 @@ struct RequestsTabView: View {
         notice = (title, message)
         showNotice = true
     }
+}
 
-    /// Opens the request a notification pointed at.
-    ///
-    /// The list may not have loaded yet — tapping a push launches the app
-    /// straight into this — so fetch before concluding the request isn't there.
-    private func openNotifiedRequest() async {
-        guard let target = deepLinks.boredRequest else { return }
+extension View {
+    /// Puts up the explicit-mode question while `item` is set, and calls
+    /// `onOpen` with it if explicit mode gets turned on.
+    func explicitRequestGate(
+        item: Binding<OpenRequestsModel.Item?>,
+        onOpen: @escaping (OpenRequestsModel.Item) -> Void
+    ) -> some View {
+        modifier(ExplicitRequestGate(item: item, onOpen: onOpen))
+    }
+}
 
-        if !model.items.contains(where: { $0.id == target.requestID }) {
-            await model.load()
+// MARK: - Requests on a profile
+
+/// The open requests a friend or group is part of, as cards under a small
+/// heading. Draws nothing at all when there aren't any.
+struct ActiveRequestsSection: View {
+    @Environment(\.explicitMode) private var explicit
+    let items: [OpenRequestsModel.Item]
+    var onOpen: (OpenRequestsModel.Item) -> Void
+
+    @State private var gatedItem: OpenRequestsModel.Item?
+
+    var body: some View {
+        Group {
+            if !items.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("open requests")
+                        .font(.wtmBold(13, relativeTo: .caption))
+                        .foregroundStyle(Color.wtmSecondaryLabel)
+                        .padding(.leading, 4)
+                        .accessibilityAddTraits(.isHeader)
+
+                    ForEach(items) { item in
+                        Button {
+                            open(item)
+                        } label: {
+                            RequestCardView(group: item.group, request: item.request)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
         }
-
-        // Found or not, the link has been acted on. Leaving it set would push
-        // the same request again on every return to this tab.
-        deepLinks.clearBoredRequest()
-
-        guard let item = model.items.first(where: { $0.id == target.requestID }) else {
-            Log.push.info("the request a notification pointed at is no longer open")
-            return
-        }
-
-        // Clears the stack rather than appending to it: a second push
-        // shouldn't stack requests on top of each other.
-        path = []
-        open(item, notifiedResponse: target.chosenResponse)
+        .explicitRequestGate(item: $gatedItem, onOpen: onOpen)
     }
 
-    @ViewBuilder
-    private func destination(for route: RequestsTabRoute) -> some View {
-        switch route {
-        case .detail(let requestID, let notifiedResponse):
-            if let item = model.items.first(where: { $0.id == requestID }) {
-                RequestDetailView(
-                    group: item.group,
-                    request: item.request,
-                    notifiedResponse: notifiedResponse,
-                    onOpenFriend: { path.append(.friendDetail(uid: $0.uid, name: $0.name)) },
-                    onOpenStranger: { path.append(.verify(phoneNumber: $0.phoneNumber)) },
-                    // Popped before the item goes, so this destination isn't
-                    // rebuilt against a request that no longer exists.
-                    onExpired: {
-                        path.removeAll()
-                        model.remove(requestID: requestID)
-                    },
-                    onExtended: { model.updateExpiry(requestID: requestID, to: $0) }
-                )
-            }
-        case .friendDetail(let uid, let name):
-            FriendDetailView(uid: uid, name: name)
-        case .verify(let phoneNumber):
-            FriendVerifyView(phoneNumber: phoneNumber, onFinished: { path.removeLast() })
+    private func open(_ item: OpenRequestsModel.Item) {
+        let presentation = RequestPresentation(group: item.group, request: item.request, explicit: explicit)
+        guard !presentation.isHidden else {
+            gatedItem = item
+            return
         }
+        onOpen(item)
     }
 }
 
@@ -246,6 +349,16 @@ final class OpenRequestsModel {
         } catch {
             Log.database.error("error loading bored requests: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// The open requests someone is part of: any whose group they're in.
+    func items(including uid: String) -> [Item] {
+        items.filter { ($0.group.people ?? []).contains(uid) }
+    }
+
+    /// The open requests sent to one group.
+    func items(inGroup groupID: String) -> [Item] {
+        items.filter { $0.request.groupID == groupID }
     }
 
     /// Drops a request the sender has just ended, so the list reflects it
@@ -327,16 +440,16 @@ struct RequestPresentation {
     /// prompt until you opt in or pass on it. Never your own, since you know
     /// what you sent.
     let isHidden: Bool
-    /// Drink, drugs or sexy time, whoever's looking. Gets the "explicit only"
-    /// pill on its card.
+    /// Drink, drugs, sexy time or anything homemade, whoever's looking. Gets
+    /// the "explicit only" pill on its card.
     let isExplicitOnly: Bool
 
     /// `explicit` is the viewer's explicit mode setting: with it off, an
     /// explicit-only activity reads as `NotificationTitle.censoredPhrase`.
     init(group: FriendGroup, request: BoredRequest, explicit: Bool) {
         isMine = request.isMine
-        isExplicitOnly = NotificationTitle(rawValue: request.activity)?.isExplicitOnly ?? false
-        isHidden = !isMine && NotificationTitle.isHidden(activity: request.activity, explicit: explicit)
+        isExplicitOnly = request.isExplicitOnly
+        isHidden = !isMine && !explicit && request.isExplicitOnly
         let activity = isHidden ? NotificationTitle.censoredPhrase : request.activity
 
         guard group.isDirectGroup else {
@@ -371,17 +484,81 @@ struct RequestPresentation {
 /// was sent.
 struct RequestCharm: View {
     let text: String
+    /// Outline only, so it doesn't read as heavier than the words beside it.
+    var systemImage: String?
+    /// A solid fill in place of the frosted white, for a charm that has to
+    /// stand out from the others.
+    var fill: Color?
 
     var body: some View {
-        Text(text)
-            .font(.wtmBold(11, relativeTo: .caption2))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(.white.opacity(0.22), in: .capsule)
-            .overlay {
-                Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 0.5)
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
             }
+            Text(text)
+                .font(.wtmBold(11, relativeTo: .caption2))
+        }
+        .lineLimit(1)
+        .fixedSize()
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(fill ?? .white.opacity(0.22), in: .capsule)
+        .overlay {
+            Capsule().strokeBorder(.white.opacity(fill == nil ? 0.35 : 0), lineWidth: 0.5)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Marks a request the sender flagged with "this is important": white on
+/// orange, so it jumps out from the frosted charms beside it. The triangle
+/// matches the toggle it was set with.
+struct ImportantCharm: View {
+    var body: some View {
+        RequestCharm(text: "important", systemImage: "exclamationmark.triangle", fill: .wtmImportantOrange)
+    }
+}
+
+/// Every charm a request carries, wrapping onto a second line rather than
+/// squeezing four pills into one.
+struct RequestCharms: View {
+    let request: BoredRequest
+    let presentation: RequestPresentation
+    /// The request header leaves "explicit only" off; it says so already.
+    var showsExplicitOnly = true
+
+    var hasAny: Bool {
+        request.isTimeSensitive || request.isCustom || presentation.directionCharm != nil
+            || (showsExplicitOnly && presentation.isExplicitOnly)
+    }
+
+    var body: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            if request.isTimeSensitive {
+                ImportantCharm()
+            }
+            if request.isCustom {
+                HomemadeCharm()
+            }
+            if let charm = presentation.directionCharm {
+                RequestCharm(text: charm)
+            }
+            if showsExplicitOnly && presentation.isExplicitOnly {
+                ExplicitOnlyCharm()
+            }
+        }
+    }
+}
+
+/// Marks a request the sender made from scratch rather than picking off the
+/// list, with the same wand as the "make your own" tile.
+struct HomemadeCharm: View {
+    var body: some View {
+        RequestCharm(text: "custom", systemImage: "wand.and.stars")
     }
 }
 
@@ -397,6 +574,8 @@ struct ExplicitOnlyCharm: View {
             Text("explicit only")
                 .font(.wtmBold(12, relativeTo: .caption2))
         }
+        .lineLimit(1)
+        .fixedSize()
         .foregroundStyle(.white)
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
@@ -417,61 +596,60 @@ struct RequestCardView: View {
     }
 
     var body: some View {
-        // The image is sized and clipped *before* anything is composited on
-        // top. It used to sit in a `ZStack(alignment: .bottomLeading)`, which
-        // takes its size from the overflowing `scaledToFill` image — so the
-        // gradient's dark end and the text were both laid out past the visible
-        // 150pt and clipped away, leaving a bare undimmed photo.
-        ActivityArtwork(activity: request.activity)
-            .blur(radius: presentation.isHidden ? 24 : 0, opaque: true)
-            .frame(maxWidth: .infinity)
-            .frame(height: 150)
-            .clipped()
-            .dimmedArtwork()
-            .overlay {
-                // On top of the uniform dim, a little extra at the two edges
-                // where the text sits. Several stops so the ramp doesn't band.
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.3), location: 0),
-                        .init(color: .black.opacity(0.08), location: 0.3),
-                        .init(color: .black.opacity(0.08), location: 0.55),
-                        .init(color: .black.opacity(0.28), location: 1)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            }
-            .overlay(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(presentation.title.lowercased())
-                        .font(.wtmBold(24, relativeTo: .title2))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
+        // The text drives the height, with the artwork behind it, so a
+        // second row of charms or a long homemade activity grows the card
+        // instead of running into the lines below. 150pt is still the floor.
+        //
+        // The artwork sits in a clear layer's overlay: a bare `scaledToFill`
+        // image reports the size it grew to, which used to lay the scrim and
+        // the text out past the visible card.
+        VStack(alignment: .leading, spacing: 5) {
+            Text(presentation.title.lowercased())
+                .font(.wtmBold(24, relativeTo: .title2))
+                .lineLimit(1)
 
-                    if presentation.directionCharm != nil || presentation.isExplicitOnly {
-                        HStack(spacing: 6) {
-                            if let charm = presentation.directionCharm {
-                                RequestCharm(text: charm)
-                            }
-                            if presentation.isExplicitOnly {
-                                ExplicitOnlyCharm()
-                            }
-                        }
-                    }
-                }
-                .padding(14)
+            let charms = RequestCharms(request: request, presentation: presentation)
+            if charms.hasAny {
+                charms
             }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(presentation.detail.lowercased())
-                        .font(.wtmRegular(15, relativeTo: .subheadline))
-                    Text("expires at \(request.expiresAt.toString(dateFormat: "h:mm a"))")
-                        .font(.wtmThin(13, relativeTo: .footnote))
-                }
-                .foregroundStyle(.white)
-                .padding(14)
+
+            Spacer(minLength: 14)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(presentation.detail.lowercased())
+                    .font(.wtmRegular(15, relativeTo: .subheadline))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("expires at \(request.expiresAt.toString(dateFormat: "h:mm a"))")
+                    .font(.wtmThin(13, relativeTo: .footnote))
             }
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
+        .background {
+            Color.clear
+                .overlay {
+                    ActivityArtwork(activity: request.activity, customImageURL: request.imageURL, isCustom: request.isCustom, vibe: request.vibe ?? .purple)
+                        .blur(radius: presentation.isHidden ? 24 : 0, opaque: true)
+                }
+                .clipped()
+                .dimmedArtwork()
+                .overlay {
+                    // On top of the uniform dim, a little extra at the two
+                    // edges where the text sits. Several stops so the ramp
+                    // doesn't band.
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black.opacity(0.3), location: 0),
+                            .init(color: .black.opacity(0.08), location: 0.3),
+                            .init(color: .black.opacity(0.08), location: 0.55),
+                            .init(color: .black.opacity(0.28), location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+        }
             .clipShape(RoundedRectangle(cornerRadius: WTMLayout.cornerRadius))
             .contentShape(.rect)
             .accessibilityElement(children: .combine)
@@ -648,7 +826,7 @@ struct RequestDetailView: View {
         .task { await model.load(group: group, request: request, notifiedResponse: notifiedResponse) }
         .onAppear(perform: followNotifiedResponse)
         .sheet(isPresented: $showExtend) {
-            ExtendRequestView(currentExpiry: request.expiresAt) { newExpiry in
+            ExtendRequestView(currentExpiry: request.expiresAt, latestExpiry: request.latestExpiry) { newExpiry in
                 setExpiry(to: newExpiry, isEnding: false)
             }
         }
@@ -772,8 +950,9 @@ struct RequestDetailView: View {
             Text(presentation.title.lowercased())
                 .font(.wtmBold(34, relativeTo: .largeTitle))
 
-            if let charm = presentation.directionCharm {
-                RequestCharm(text: charm)
+            let charms = RequestCharms(request: request, presentation: presentation, showsExplicitOnly: false)
+            if charms.hasAny {
+                charms
                     .padding(.bottom, 2)
             }
 
@@ -787,10 +966,14 @@ struct RequestDetailView: View {
         // Sits above the fade, so the text stays on the dark part of
         // the scrim and reads in both light and dark appearance.
         .padding(.bottom, 170)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        // Taller than the content needs, so the artwork reaches down into
-        // what was empty page rather than stopping short of the list.
-        .frame(height: 400)
+        // Room for the status bar and the toolbar buttons. A fixed height
+        // with the text pinned to the bottom meant every extra line (a long
+        // homemade activity wrapping, a second row of charms) pushed the
+        // title up under the buttons; now extra lines grow the header down.
+        .padding(.top, 120)
+        // Taller than the content usually needs, so the artwork reaches down
+        // into what was empty page rather than stopping short of the list.
+        .frame(maxWidth: .infinity, minHeight: 400, alignment: .bottomLeading)
         // A background rather than the base of the stack, so the picture can
         // run under a side status bar (iPhone Duo) while the caption above it
         // stays inside the safe area.
@@ -803,7 +986,7 @@ struct RequestDetailView: View {
     private var artwork: some View {
         Color.clear
             .overlay {
-                ActivityArtwork(activity: request.activity)
+                ActivityArtwork(activity: request.activity, customImageURL: request.imageURL, isCustom: request.isCustom, vibe: request.vibe ?? .purple)
                     .blur(radius: presentation.isHidden ? 40 : 0, opaque: true)
             }
             .clipped()
@@ -907,9 +1090,12 @@ struct RequestDetailView: View {
         setExpiry(to: Date(), isEnding: true)
     }
 
-    private func setExpiry(to newExpiry: Date, isEnding: Bool) {
+    private func setExpiry(to requestedExpiry: Date, isEnding: Bool) {
         guard !isChangingExpiry else { return }
         isChangingExpiry = true
+        // The extend screen already keeps within the ceiling; this is the
+        // backstop so nothing that reaches the write can go past it.
+        let newExpiry = min(requestedExpiry, request.latestExpiry)
 
         Task {
             do {

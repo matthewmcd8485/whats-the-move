@@ -61,12 +61,6 @@ public enum NotificationTitle: String, CaseIterable, Identifiable, Sendable {
     /// mode, in the app and in the push. Must match the server's copy.
     public static let censoredPhrase = "wants to do something naughty"
 
-    /// Whether a request with this stored activity string should be hidden
-    /// from someone who has explicit mode off.
-    public static func isHidden(activity: String, explicit: Bool) -> Bool {
-        !explicit && (NotificationTitle(rawValue: activity)?.isExplicitOnly ?? false)
-    }
-
     /// The activities the picker should offer right now.
     public static func offered(explicit: Bool) -> [NotificationTitle] {
         allCases.filter { explicit || !$0.isExplicitOnly }

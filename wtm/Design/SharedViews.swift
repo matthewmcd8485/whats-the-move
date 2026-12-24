@@ -275,7 +275,11 @@ struct RemoteAvatarView: View {
     }
 
     private var placeholder: some View {
-        Image(systemName: didFailToResolve ? "person.crop.circle.badge.questionmark" : fallbackSymbol)
+        // Always the plain, symmetric symbol. The `.badge.questionmark`
+        // variant this used for "no picture" has its badge hanging off the
+        // bottom-left, so scaled to fit a circle its ring sat up and to the
+        // right of the avatar's frame and read as an off-centre photo.
+        Image(systemName: fallbackSymbol)
             .resizable()
             .symbolRenderingMode(.hierarchical)
             .scaledToFit()
@@ -401,10 +405,13 @@ struct ReportUserButton: View {
     var body: some View {
         Menu {
             Button("report user", systemImage: "flag") { showReportConfirm = true }
-            Button("block user", systemImage: "hand.raised.slash", role: .destructive) { showBlockConfirm = true }
-                // The destructive role reddens the title, but the glyph inherits
-                // `plainToolbarSymbol()`'s `.tint(.primary)`, so override it here.
-                .tint(.red)
+            // Its own section, so the destructive one gets a divider above it.
+            Section {
+                Button("block user", systemImage: "hand.raised.slash", role: .destructive) { showBlockConfirm = true }
+                    // The destructive role reddens the title, but the glyph inherits
+                    // `plainToolbarSymbol()`'s `.tint(.primary)`, so override it here.
+                    .tint(.red)
+            }
         } label: {
             Image(systemName: "ellipsis")
         }
@@ -709,13 +716,15 @@ struct ProfileBannerTreatment: View {
 /// the same button that reads as white-on-blue in one appearance came out
 /// near-black on pale blue in the other.
 ///
-/// The fill is `lightBlueOnLight`, which is the pale blue in the light
-/// appearance and the deep navy in the dark one — the opposite way round from
-/// the blue the rest of the chrome uses.
+/// The fill is `darkBlueOnLight`: the deep navy in the light appearance and
+/// the mid blue in the dark one, matching the blue the rest of the chrome uses.
 struct ProminentToolbarButton: View {
     let systemImage: String
     /// Spoken by VoiceOver in place of the symbol's name.
     let label: String
+    /// The fill. Has to stay dark in both appearances, or the white glyph
+    /// washes out.
+    var tint: Color = .wtmDarkBlue
     let action: () -> Void
 
     var body: some View {
@@ -724,7 +733,7 @@ struct ProminentToolbarButton: View {
                 .foregroundStyle(.white)
         }
         .buttonStyle(.glassProminent)
-        .tint(.wtmLightBlue)
+        .tint(tint)
         .accessibilityLabel(label)
     }
 }
@@ -757,9 +766,28 @@ extension View {
 /// get a plain card rather than borrowing some other activity's photo.
 struct ActivityArtwork: View {
     let activity: String
+    /// Set for a homemade request, whose picture lives in Storage rather
+    /// than the asset catalogue. `nil` draws the activity's bundled image.
+    var customImageURL: String?
+    var isCustom = false
+    /// The homemade request's colour theme, for when it has no picture.
+    var vibe: CustomVibe = .purple
 
     var body: some View {
-        if let mood = NotificationTitle(rawValue: activity) {
+        if isCustom {
+            // Purple until the photo lands, and for good if there isn't one,
+            // so a homemade request always reads as one.
+            CachedImage(url: customImageURL.flatMap { $0.hasPrefix("https://") ? URL(string: $0) : nil }) { phase in
+                if let image = phase.image {
+                    image
+                        .resizable()
+                        .scaledToFill()
+                        .accessibilityHidden(true)
+                } else {
+                    HomemadeArtwork(vibe: vibe)
+                }
+            }
+        } else if let mood = NotificationTitle(rawValue: activity) {
             // Decorative, so VoiceOver doesn't read the asset name ("sexy",
             // "drugs") off a request that's hidden behind explicit mode.
             Image(decorative: mood.imageName)
@@ -768,6 +796,181 @@ struct ActivityArtwork: View {
         } else {
             Color.wtmSecondaryBackground
         }
+    }
+}
+
+// MARK: - Homemade artwork
+
+/// The gradient behind anything homemade: the "make your own" tile, the
+/// composer's preview with no picture, and a custom request sent without one.
+///
+/// Built from the vibe's pinned colours so white type holds on it in both
+/// appearances. `animated` drifts the middle of the mesh around; it's left
+/// off for request cards, where a list full of them would all be redrawing
+/// every frame, and for anyone with Reduce Motion on.
+struct HomemadeArtwork: View {
+    var vibe: CustomVibe = .purple
+    var animated = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if animated && !reduceMotion {
+                TimelineView(.animation) { context in
+                    mesh(at: context.date.timeIntervalSinceReferenceDate)
+                }
+            } else {
+                mesh(at: 0)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func mesh(at time: Double) -> MeshGradient {
+        // Slow, out-of-step sines on each moving point, so the drift never
+        // visibly loops.
+        let centerX = Float(0.5 + 0.2 * sin(time * 0.6))
+        let centerY = Float(0.5 + 0.2 * cos(time * 0.8))
+        let edge = Float(0.5 + 0.15 * sin(time * 0.45))
+
+        let deep = vibe.deep
+        let vivid = vibe.vivid
+        let shadow = vibe.shadow
+
+        return MeshGradient(
+            width: 3,
+            height: 3,
+            points: [
+                [0, 0], [edge, 0], [1, 0],
+                [0, 1 - edge], [centerX, centerY], [1, edge],
+                [0, 1], [1 - edge, 1], [1, 1]
+            ],
+            colors: [
+                shadow, deep, vivid,
+                deep, vivid, shadow,
+                vivid, shadow, deep
+            ]
+        )
+    }
+}
+
+extension CustomVibe {
+    /// The asset family the colours come from, e.g. "Purple" for
+    /// `darkPurpleOnLight` and `lightPurpleOnLight`.
+    private var family: String {
+        switch self {
+        case .purple: "Purple"
+        case .blue: "Blue"
+        case .green: "Green"
+        case .red: "Red"
+        case .brown: "Brown"
+        case .yellow: "Yellow"
+        }
+    }
+
+    /// How far the light appearance's dark shade gets pulled toward black.
+    /// The green and yellow ones are too bright to carry text on the grey
+    /// page (about 2.4:1 and 1.6:1); darkened like this they clear 4.5:1.
+    private var darkening: CGFloat {
+        switch self {
+        case .green: 0.35
+        case .yellow: 0.5
+        default: 0
+        }
+    }
+
+    /// The highlight colour on the page: text, rings and the caret. The dark
+    /// shade in the light appearance and the bright one in the dark, like
+    /// every `dark...OnLight` asset, so it reads on the page either way.
+    var accent: Color {
+        let name = "dark\(family)OnLight"
+        let darkening = darkening
+        return Color(uiColor: UIColor { traits in
+            let resolved = (UIColor(named: name) ?? .tintColor).resolvedColor(with: traits)
+            return traits.userInterfaceStyle == .dark ? resolved : resolved.towardBlack(darkening)
+        })
+    }
+
+    /// The dark end of the gradient, pinned to the light appearance so white
+    /// type holds on it, and so a white glyph holds on a button filled with
+    /// it.
+    var deep: Color {
+        Color(uiColor: Self.pinnedLight("dark\(family)OnLight").towardBlack(darkening))
+    }
+
+    /// The bright middle of the gradient.
+    var vivid: Color {
+        Color(uiColor: Self.pinnedLight("light\(family)OnLight"))
+    }
+
+    /// The darkest corners: navy for most, the family's own deep shade taken
+    /// further down for blue, which is navy already.
+    var shadow: Color {
+        let navy = Self.pinnedLight("darkBlueOnLight")
+        return Color(uiColor: self == .blue ? navy.towardBlack(0.45) : navy)
+    }
+
+    private static func pinnedLight(_ name: String) -> UIColor {
+        (UIColor(named: name) ?? .tintColor)
+            .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light))
+    }
+}
+
+private extension UIColor {
+    /// Scales each channel down by `amount`, 0 leaving it alone.
+    func towardBlack(_ amount: CGFloat) -> UIColor {
+        guard amount > 0 else { return self }
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        guard getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return self }
+        let keep = 1 - amount
+        return UIColor(red: red * keep, green: green * keep, blue: blue * keep, alpha: alpha)
+    }
+}
+
+// MARK: - Flow layout
+
+/// Lays its children out left to right, starting a new line whenever the
+/// next one wouldn't fit, like words in a paragraph. Each child keeps its
+/// own size.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, maxWidth: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let frames = arrange(subviews, maxWidth: bounds.width).frames
+        for (subview, frame) in zip(subviews, frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size)
+            )
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var widest: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + lineSpacing
+                lineHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (frames, CGSize(width: widest, height: y + lineHeight))
     }
 }
 

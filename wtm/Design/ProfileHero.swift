@@ -65,6 +65,8 @@ struct ProfileHeroCard<Avatar: View>: View {
     let name: String
     /// Small print under the name: a phone number, when they joined.
     var details: [String] = []
+    /// Lines from `details` that can be long pressed and copied.
+    var copyableDetails: Set<String> = []
     var tips: Int = 0
     /// `nil` while a profile is still loading, which draws no pill rather than
     /// asserting a status nobody chose.
@@ -92,8 +94,23 @@ struct ProfileHeroCard<Avatar: View>: View {
         // The grouped card colour the send options card already uses, rather
         // than the dark blue: a solid blue block that size reads as a banner
         // sitting on the page instead of a card belonging to it.
-        .background(Color.wtmGroupedCard)
+        .background(cardFill)
         .clipShape(RoundedRectangle(cornerRadius: Self.corner))
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// The grouped card colour is already a blue-grey in dark mode but plain
+    /// white in light mode, where the card read as a blank slab. Tinting it
+    /// here rather than in the asset leaves the other grouped cards white.
+    private var cardFill: Color {
+        colorScheme == .light
+            // The app's dark blue, translucent over the grey page. Anything
+            // pale and opaque sits at the page's own lightness and vanishes
+            // into it; this always lands a step darker than whatever is
+            // behind it, and stays light enough for the navy text on top.
+            ? Color.wtmDarkBlue.opacity(0.12)
+            : Color.wtmGroupedCard
     }
 
     // MARK: Avatar
@@ -133,9 +150,17 @@ struct ProfileHeroCard<Avatar: View>: View {
             TipStarsView(count: tips)
 
             ForEach(details, id: \.self) { detail in
-                Text(detail)
+                let line = Text(detail)
                     .font(.wtmThin(15, relativeTo: .subheadline))
                     .foregroundStyle(Color.wtmSecondaryLabel)
+
+                // Long press offers copy, so a friend's number can go
+                // straight into messages or another app.
+                if copyableDetails.contains(detail) {
+                    line.textSelection(.enabled)
+                } else {
+                    line
+                }
             }
         }
         .multilineTextAlignment(.center)
@@ -169,6 +194,19 @@ struct ProfileHeroCard<Avatar: View>: View {
     }
 }
 
+// MARK: - Status ink
+
+extension Status {
+    /// Text and symbol colour on a fill of `backgroundColorName`.
+    ///
+    /// White everywhere except busy in light mode, whose fill is a near-pure
+    /// yellow that white disappears into. The status's own dark shade isn't
+    /// used because it's the same hue as the fill and barely separates.
+    func ink(in colorScheme: ColorScheme) -> Color {
+        self == .busy && colorScheme == .light ? .black : .white
+    }
+}
+
 // MARK: - Status pill
 
 /// The status and what they had to say about it, as one pill.
@@ -188,8 +226,10 @@ struct StatusPill: View {
     /// substatus back in, and with it the status's colours.
     private var isExplicitPlaceholder: Bool { substatus == ExplicitMode.placeholder }
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var foreground: Color {
-        Color(isExplicitPlaceholder ? "darkPurpleOnLight" : status.iconColorName)
+        isExplicitPlaceholder ? Color("darkPurpleOnLight") : status.ink(in: colorScheme)
     }
 
     /// Opaque, like the status pills, so a photo behind it can't wash it out.
@@ -206,9 +246,7 @@ struct StatusPill: View {
                     .foregroundStyle(foreground)
             } else {
                 // Filled and flat rather than the hierarchical outline used in list
-                // rows. Symbol and text both take the status's opposite shade —
-                // dark on the bright light-mode pill, bright on the muted
-                // dark-mode one — since no single colour reads on all six.
+                // rows. Symbol and text share `Status.ink(in:)`.
                 Image(systemName: status.iconName)
                     .font(.system(size: 18, weight: .regular))
                     .symbolVariant(.fill)

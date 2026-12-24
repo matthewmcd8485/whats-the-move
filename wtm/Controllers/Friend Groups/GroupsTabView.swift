@@ -16,19 +16,32 @@ enum GroupsRoute: Hashable {
     case friendDetail(uid: String, name: String)
     /// Someone in a shared group who isn't a friend yet.
     case verify(phoneNumber: String)
+    /// An open request, opened from the group it went to or a member's profile.
+    case request(requestID: String)
 
     // The bored flow, run here rather than in the home tab, so starting a
     // request from a group doesn't cost you your place in this one.
     case boredActivity(BoredPreselection)
-    case boredRecipients(mood: NotificationTitle, preselection: BoredPreselection)
+    case boredCustom(BoredPreselection)
+    case boredRecipients(mood: BoredActivity, preselection: BoredPreselection)
     case boredSending(SendRequest)
 
     /// Whether this is one of the bored flow's screens, so finishing a send
     /// knows how far to unwind.
     var isBoredStep: Bool {
         switch self {
-        case .boredActivity, .boredRecipients, .boredSending: true
+        case .boredActivity, .boredCustom, .boredRecipients, .boredSending: true
         default: false
+        }
+    }
+}
+
+extension GroupsRoute: NavigationRoute {
+    /// A profile is the same screen whatever name it was opened under.
+    func showsSameScreen(as other: GroupsRoute) -> Bool {
+        switch (self, other) {
+        case (.friendDetail(let a, _), .friendDetail(let b, _)): a == b
+        default: self == other
         }
     }
 }
@@ -38,11 +51,13 @@ enum GroupsRoute: Hashable {
 struct GroupsTabView: View {
     @State private var path: [GroupsRoute] = []
     @Environment(DeepLinkRouter.self) private var deepLinks
+    /// Open requests, for listing the ones a group or member is in.
+    @State private var openRequests = OpenRequestsModel()
 
     var body: some View {
         NavigationStack(path: $path) {
             FriendGroupsView(
-                onSelectGroup: { path.append(.detail(groupID: $0.groupID)) },
+                onSelectGroup: { path.navigate(to: .detail(groupID: $0.groupID)) },
                 onCreateGroup: createGroup
             )
             .navigationDestination(for: GroupsRoute.self) { route in
@@ -77,8 +92,10 @@ struct GroupsTabView: View {
         case .detail(let groupID):
             GroupDetailView(
                 groupID: groupID,
-                onOpenFriend: { path.append(.friendDetail(uid: $0.uid, name: $0.name)) },
-                onOpenStranger: { path.append(.verify(phoneNumber: $0.phoneNumber)) },
+                openRequests: openRequests,
+                onOpenRequest: { path.navigate(to: .request(requestID: $0.id)) },
+                onOpenFriend: { path.navigate(to: .friendDetail(uid: $0.uid, name: $0.name)) },
+                onOpenStranger: { path.navigate(to: .verify(phoneNumber: $0.phoneNumber)) },
                 onQuickBored: { group in
                     path.append(.boredActivity(.group(
                         groupID: group.groupID,
@@ -88,13 +105,41 @@ struct GroupsTabView: View {
                 }
             )
         case .friendDetail(let uid, let name):
-            FriendDetailView(uid: uid, name: name) { user in
-                path.append(.boredActivity(.friend(uid: user.uid, name: user.name)))
-            }
+            FriendDetailView(
+                uid: uid,
+                name: name,
+                openRequests: openRequests,
+                onOpenRequest: { path.navigate(to: .request(requestID: $0.id)) },
+                onQuickBored: { user in
+                    path.append(.boredActivity(.friend(uid: user.uid, name: user.name)))
+                },
+                onOpenGroup: { path.navigate(to: .detail(groupID: $0.groupID)) }
+            )
         case .verify(let phoneNumber):
             FriendVerifyView(phoneNumber: phoneNumber, onFinished: { path.removeLast() })
+        case .request(let requestID):
+            if let item = openRequests.items.first(where: { $0.id == requestID }) {
+                RequestDetailView(
+                    group: item.group,
+                    request: item.request,
+                    onOpenFriend: { path.navigate(to: .friendDetail(uid: $0.uid, name: $0.name)) },
+                    onOpenStranger: { path.navigate(to: .verify(phoneNumber: $0.phoneNumber)) },
+                    // Popped before the item goes, so this destination isn't
+                    // rebuilt against a request that no longer exists.
+                    onExpired: {
+                        path.pop(.request(requestID: requestID))
+                        openRequests.remove(requestID: requestID)
+                    },
+                    onExtended: { openRequests.updateExpiry(requestID: requestID, to: $0) }
+                )
+            }
         case .boredActivity(let preselection):
-            ActivityView(onSelect: { path.append(.boredRecipients(mood: $0, preselection: preselection)) })
+            ActivityView(
+                onSelect: { path.append(.boredRecipients(mood: $0, preselection: preselection)) },
+                onMakeOwn: { path.append(.boredCustom(preselection)) }
+            )
+        case .boredCustom(let preselection):
+            CustomRequestView(onNext: { path.append(.boredRecipients(mood: $0, preselection: preselection)) })
         case .boredRecipients(let mood, let preselection):
             FriendSelectionView(mood: mood, preselection: preselection) { groups, friends, options in
                 path.append(.boredSending(SendRequest(
@@ -228,6 +273,10 @@ final class GroupDetailModel {
 
 struct GroupDetailView: View {
     let groupID: String
+    /// The tab's open requests, so the ones sent to this group can be listed
+    /// above its members.
+    var openRequests: OpenRequestsModel?
+    var onOpenRequest: (OpenRequestsModel.Item) -> Void = { _ in }
     var onOpenFriend: (User) -> Void = { _ in }
     var onOpenStranger: (User) -> Void = { _ in }
     /// Starts a bored request aimed at this group.
@@ -335,14 +384,18 @@ struct GroupDetailView: View {
                         draftName = ""
                         isRenaming = true
                     }
-                    Button("leave group", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                        showLeaveConfirm = true
+                    // Its own section, so the destructive one gets a divider
+                    // above it.
+                    Section {
+                        Button("leave group", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
+                            showLeaveConfirm = true
+                        }
+                        // The destructive role reddens the title, but the glyph
+                        // keeps inheriting the stack's `.tint(.wtmDarkBlue)` —
+                        // tint is always respected, so it has to be overridden
+                        // here for the icon to match the label.
+                        .tint(.red)
                     }
-                    // The destructive role reddens the title, but the glyph
-                    // keeps inheriting the stack's `.tint(.wtmDarkBlue)` —
-                    // tint is always respected, so it has to be overridden
-                    // here for the icon to match the label.
-                    .tint(.red)
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -351,6 +404,7 @@ struct GroupDetailView: View {
             }
         }
         .task { await model.load(groupID: groupID) }
+        .task { await openRequests?.load() }
         .sheet(isPresented: $showAddPeople) {
             AddPeopleView(
                 groupID: groupID,
@@ -371,32 +425,52 @@ struct GroupDetailView: View {
                 .padding(.horizontal, WTMLayout.sideMargin)
                 .padding(.top, 4)
 
-            List(model.members, id: \.uid) { member in
-                Button {
-                    open(member)
-                } label: {
-                    CompactPersonRow(user: member)
+            List {
+                // Members first, on a card like a friend's details, so who's
+                // in the group is the first thing you see.
+                Section {
+                    ForEach(model.members, id: \.uid) { member in
+                        memberRow(member)
+                    }
                 }
-                .buttonStyle(.plain)
-                .listRowBackground(Color.wtmBackground)
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                .swipeActions(edge: .trailing) {
-                    // Your own row is left alone — "leave group" in the overflow
-                    // menu is the same action with the right name on it.
-                    if member.uid != SecureStorage.uid {
-                        Button("remove", systemImage: "person.badge.minus", role: .destructive) {
-                            memberPendingRemoval = member
-                        }
-                        // The destructive role alone leaves the swipe button
-                        // on the navigation stack's blue tint, which reads as
-                        // an ordinary action rather than a removal.
-                        .tint(Color.wtmDarkRed)
+
+                // In the list rather than below it, so the cards scroll with
+                // everything else instead of squeezing the members.
+                if let requests = openRequests?.items(inGroup: groupID), !requests.isEmpty {
+                    Section {
+                        ActiveRequestsSection(items: requests, onOpen: onOpenRequest)
+                            .listRowBackground(Color.clear)
+                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(.compact)
             .scrollContentBackground(.hidden)
+        }
+    }
+
+    private func memberRow(_ member: User) -> some View {
+        Button {
+            open(member)
+        } label: {
+            CompactPersonRow(user: member)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.wtmGroupedCard)
+        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+        .swipeActions(edge: .trailing) {
+            // Your own row is left alone — "leave group" in the overflow
+            // menu is the same action with the right name on it.
+            if member.uid != SecureStorage.uid {
+                Button("remove", systemImage: "person.badge.minus", role: .destructive) {
+                    memberPendingRemoval = member
+                }
+                // The destructive role alone leaves the swipe button
+                // on the navigation stack's blue tint, which reads as
+                // an ordinary action rather than a removal.
+                .tint(Color.wtmDarkRed)
+            }
         }
     }
 

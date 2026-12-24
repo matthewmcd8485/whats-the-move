@@ -7,7 +7,7 @@ import SwiftUI
 import FirebaseFirestore
 
 struct SwooshView: View {
-    let mood: NotificationTitle
+    let mood: BoredActivity
     let groups: [SelectableGroup]
     let individuals: [Friend]
     let options: BoredSendOptions
@@ -110,7 +110,9 @@ struct SwooshView: View {
 
     private func startSending() {
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            // A homemade request's photo has to upload before anything is
+            // written, so it gets longer before we call it a failure.
+            try? await Task.sleep(for: .seconds(mood.needsUpload ? 20 : 7))
             guard !sent, !didReportFailure else { return }
             didTimeOut = true
             fail(title: "error sending notifications", message: ExplicitMode.flair("check your internet connection and try again.", "your internet is giving dial-up. fix it and try again."))
@@ -142,13 +144,7 @@ struct SwooshView: View {
         // The artwork is a nice-to-have, so a missing or unreachable image
         // sends the request without one rather than not at all. The server
         // only attaches an https URL, so an empty string means "no picture".
-        let imageURL: String
-        do {
-            imageURL = try await StaticImageURLCache.shared.url(imageName: mood.rawValue, collection: "mood images")
-        } catch {
-            Log.database.error("no artwork for \(mood.rawValue, privacy: .public), sending without it: \(error.localizedDescription, privacy: .public)")
-            imageURL = ""
-        }
+        let imageURL = await resolveImageURL(uid: uid)
 
         var didCreateRequest = false
 
@@ -167,11 +163,14 @@ struct SwooshView: View {
                     initiatedBy: name,
                     postedTime: postedTime,
                     expiresAt: expiresAt,
-                    activity: mood.rawValue,
+                    activity: mood.phrase,
                     initiatorUID: uid,
-                    initiatorSubstatus: "i'll be there!",
+                    initiatorSubstatus: mood.senderReply,
+                    initiatorAvailability: mood.senderAvailability.rawValue,
                     timeSensitive: options.timeSensitive,
-                    imageURL: imageURL
+                    imageURL: imageURL,
+                    custom: mood.isCustom,
+                    vibe: mood.vibe?.rawValue
                 )
                 didCreateRequest = true
             } catch {
@@ -197,11 +196,14 @@ struct SwooshView: View {
                     initiatedBy: name,
                     postedTime: postedTime,
                     expiresAt: expiresAt,
-                    activity: mood.rawValue,
+                    activity: mood.phrase,
                     initiatorUID: uid,
-                    initiatorSubstatus: "i'll be there!",
+                    initiatorSubstatus: mood.senderReply,
+                    initiatorAvailability: mood.senderAvailability.rawValue,
                     timeSensitive: options.timeSensitive,
-                    imageURL: imageURL
+                    imageURL: imageURL,
+                    custom: mood.isCustom,
+                    vibe: mood.vibe?.rawValue
                 )
                 didCreateRequest = true
             } catch {
@@ -221,6 +223,41 @@ struct SwooshView: View {
 
         sent = true
         if !didTimeOut { finishUp() }
+    }
+
+    /// The artwork's download URL, or "" to send without one.
+    @MainActor
+    private func resolveImageURL(uid: String) async -> String {
+        let builtIn: NotificationTitle
+        switch mood {
+        case .preset(let preset):
+            builtIn = preset
+        case .custom(let custom):
+            switch custom.artwork {
+            case .gradient:
+                return ""
+            case .preset(let preset):
+                builtIn = preset
+            case .photo(let image):
+                withAnimation(.smooth(duration: 0.5)) {
+                    subtitleText = ExplicitMode.flair("uploading your masterpiece...", "uploading your filthy little masterpiece...")
+                }
+                guard let data = image.jpegData(compressionQuality: 0.8) else { return "" }
+                do {
+                    return try await StorageManager.shared.uploadRequestImage(data, uid: uid, fileName: sendID.uuidString)
+                } catch {
+                    Log.storage.error("custom request photo didn't upload, sending without it: \(error.localizedDescription, privacy: .public)")
+                    return ""
+                }
+            }
+        }
+
+        do {
+            return try await StaticImageURLCache.shared.url(imageName: builtIn.rawValue, collection: "mood images")
+        } catch {
+            Log.database.error("no artwork for \(builtIn.rawValue, privacy: .public), sending without it: \(error.localizedDescription, privacy: .public)")
+            return ""
+        }
     }
 
     /// Stable per send-and-group, so a repeated run lands on the same document.

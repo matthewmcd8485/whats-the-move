@@ -105,6 +105,20 @@ final class DatabaseManager: @unchecked Sendable {
         )
     }
 
+    /// Saves whether your number is hidden from other people, without hanging
+    /// while offline (see `mergeQueueingOffline`).
+    public func updateUserHidesPhoneNumber(
+        uid: String,
+        hidden: Bool,
+        onLateFailure: @escaping @Sendable (Error) -> Void
+    ) async throws {
+        try await mergeQueueingOffline(
+            [FirestoreKeys.User.hidesPhoneNumber : hidden],
+            into: db.collection(FirestoreKeys.Collection.users).document(uid),
+            onLateFailure: onLateFailure
+        )
+    }
+
     /// A merging `setData` that doesn't hang while offline.
     ///
     /// Firestore only confirms a write once the server has it, so awaiting it
@@ -269,12 +283,12 @@ final class DatabaseManager: @unchecked Sendable {
         db.collection(FirestoreKeys.Collection.boredRequests).document(requestID)
     }
 
-    public func createBoredRequest(requestID: String, groupID: String, recipients: [String], initiatedBy: String, postedTime: Date, expiresAt: Date, activity: String, initiatorUID uid: String, initiatorSubstatus substatus: String, timeSensitive: Bool, imageURL: String) async throws {
+    public func createBoredRequest(requestID: String, groupID: String, recipients: [String], initiatedBy: String, postedTime: Date, expiresAt: Date, activity: String, initiatorUID uid: String, initiatorSubstatus substatus: String, initiatorAvailability: String = BoredResponseCategory.available.rawValue, timeSensitive: Bool, imageURL: String, custom: Bool = false, vibe: String? = nil) async throws {
         // The sender is a recipient too: it's their own list the request has to
         // appear in, and the push fan-out excludes them separately.
         let audience = Array(Set(recipients).union([uid]))
 
-        try await boredRequestRef(requestID).setData([
+        var fields: [String: Any] = [
             FirestoreKeys.BoredRequest.requestIdentifier : requestID,
             FirestoreKeys.BoredRequest.initiatedBy : initiatedBy,
             FirestoreKeys.BoredRequest.initiatorIdentifier : uid,
@@ -285,9 +299,14 @@ final class DatabaseManager: @unchecked Sendable {
             FirestoreKeys.BoredRequest.groupIdentifier : groupID,
             FirestoreKeys.BoredRequest.timeSensitive : timeSensitive,
             FirestoreKeys.BoredRequest.imageURL : imageURL,
-            FirestoreKeys.BoredRequest.availabilityField(forUID: uid) : "available",
+            FirestoreKeys.BoredRequest.custom : custom,
+            FirestoreKeys.BoredRequest.availabilityField(forUID: uid) : initiatorAvailability,
             FirestoreKeys.BoredRequest.substatusField(forUID: uid) : substatus
-        ], merge: false)
+        ]
+        if let vibe {
+            fields[FirestoreKeys.BoredRequest.vibe] = vibe
+        }
+        try await boredRequestRef(requestID).setData(fields, merge: false)
     }
 
     /// Every request addressed to this person that hasn't expired yet.
@@ -327,6 +346,11 @@ final class DatabaseManager: @unchecked Sendable {
                 expiresAt: expiresTimestamp.dateValue(),
                 initiatedBy: initiatedBy,
                 initiatorUID: document.get(FirestoreKeys.BoredRequest.initiatorIdentifier) as? String,
+                // Absent on requests sent before the toggle existed.
+                isTimeSensitive: document.get(FirestoreKeys.BoredRequest.timeSensitive) as? Bool ?? false,
+                isCustom: document.get(FirestoreKeys.BoredRequest.custom) as? Bool ?? false,
+                imageURL: document.get(FirestoreKeys.BoredRequest.imageURL) as? String,
+                vibe: (document.get(FirestoreKeys.BoredRequest.vibe) as? String).flatMap(CustomVibe.init(rawValue:)),
                 people: [BoredRequestUser]()
             )
         }
@@ -628,10 +652,15 @@ final class DatabaseManager: @unchecked Sendable {
         let canonical = PhoneNumbers.key(from: phoneNumber)
         let found = try await findUsers(matchKeys: PhoneNumbers.matchKeys(for: phoneNumber))
 
-        // Prefer the account keyed the way we asked. A second result can only
-        // have come from the last-10-digit fallback, and for a number outside
-        // the US those last ten digits may well belong to someone else.
-        guard let match = found.first(where: { $0.phoneKey == canonical }) ?? found.first else {
+        // Prefer the account keyed the way we asked. Anything else came from
+        // the last-10-digit fallback, and for a number outside the US those
+        // ten digits may well belong to someone in another country, so it's
+        // only taken if the account's own number is this one.
+        let match = found.first(where: { $0.phoneKey == canonical })
+            ?? found.first(where: {
+                PhoneNumbers.confirms(accountNumber: $0.profile.phoneNumber, matchedKey: $0.phoneKey, canonical: canonical)
+            })
+        guard let match else {
             throw DatabaseError.failedToFetch
         }
         return match.profile

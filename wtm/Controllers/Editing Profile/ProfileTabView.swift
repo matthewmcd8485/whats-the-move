@@ -23,6 +23,7 @@ import SwiftUI
 enum ProfileRoute: Hashable {
     case settings
     case explicitMode
+    case phonePrivacy
     case about
     case deleteAccount
     case editStatus
@@ -60,11 +61,14 @@ struct ProfileTabView: View {
             SettingsView(
                 onAbout: { path.append(.about) },
                 onExplicitMode: { path.append(.explicitMode) },
+                onPhonePrivacy: { path.append(.phonePrivacy) },
                 onDeleteAccount: { path.append(.deleteAccount) },
                 onSignedOut: session.signOut
             )
         case .explicitMode:
             ExplicitModeSettingsView()
+        case .phonePrivacy:
+            PhonePrivacySettingsView()
         case .about:
             AboutThisAppView()
         case .deleteAccount:

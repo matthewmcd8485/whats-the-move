@@ -365,7 +365,8 @@ struct MyProfileView: View {
                 title: statusLine,
                 value: model.substatus.isEmpty ? model.status.displayTitle : model.substatus.lowercased(),
                 fill: Color(model.status.backgroundColorName),
-                ink: pairedInk,
+                // Matches the status pill.
+                ink: model.status.ink(in: colorScheme),
                 accessibilityTitle: "status",
                 action: onEditStatus
             )

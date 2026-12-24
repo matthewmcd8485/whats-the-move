@@ -53,6 +53,9 @@ enum FirestoreKeys {
         static let profileImageURL = "Profile Image URL"
         static let joined = "Joined"
         static let explicit = "Explicit"
+        /// Whether the account has asked for its number to be left off its
+        /// profile when other people look at it. Absent means shown.
+        static let hidesPhoneNumber = "Hides Phone Number"
         /// How many times this account has put something in the tip jar.
         ///
         /// Written by the app itself after StoreKit verifies the purchase, so
@@ -110,7 +113,12 @@ enum FirestoreKeys {
         /// Download URL for the activity artwork, so the push fan-out can
         /// attach it without having to resolve Storage itself.
         static let imageURL = "Image URL"
-        
+        /// True on a request made from scratch in explicit mode. The push
+        /// fan-out treats it as explicit-only whatever it says.
+        static let custom = "Custom"
+        /// A homemade request's colour theme, as `CustomVibe.rawValue`.
+        static let vibe = "Vibe"
+
         static func availabilityField(forUID uid: String) -> String { "\(uid) Availability" }
         static func substatusField(forUID uid: String) -> String { "\(uid) Substatus" }
         /// True when the last change to this person's response was a quiet

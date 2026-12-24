@@ -95,7 +95,7 @@ struct PhoneNumberStep: View {
             actionTitle: "next",
             isBusy: model.isBusy
         ) {
-            PhoneNumberFieldView(text: $model.phoneNumber, onSubmit: submit)
+            PhoneNumberFieldView(text: $model.phoneNumber, region: $model.phoneRegion, onSubmit: submit)
                 .frame(height: 40)
                 .onboardingField()
                 .accessibilityLabel("phone number")

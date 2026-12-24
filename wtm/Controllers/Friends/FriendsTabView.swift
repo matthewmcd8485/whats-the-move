@@ -26,6 +26,10 @@ enum FriendsRoute: Hashable {
     /// The same, for someone whose shared profile link was opened.
     case verifyUID(String)
     case detail(uid: String, name: String)
+    /// An open request, opened from the profile of someone who's in it.
+    case request(requestID: String)
+    /// A group, opened from the profile of someone who's in it.
+    case group(groupID: String)
 
     // The bored flow, run here rather than in the home tab. Starting a
     // request from a friend's profile shouldn't throw you across the tab bar
@@ -33,15 +37,26 @@ enum FriendsRoute: Hashable {
     // pushed onto this stack, and finishing unwinds to the profile you
     // started from.
     case boredActivity(BoredPreselection)
-    case boredRecipients(mood: NotificationTitle, preselection: BoredPreselection)
+    case boredCustom(BoredPreselection)
+    case boredRecipients(mood: BoredActivity, preselection: BoredPreselection)
     case boredSending(SendRequest)
 
     /// Whether this is one of the bored flow's screens, so finishing a send
     /// knows how far to unwind.
     var isBoredStep: Bool {
         switch self {
-        case .boredActivity, .boredRecipients, .boredSending: true
+        case .boredActivity, .boredCustom, .boredRecipients, .boredSending: true
         default: false
+        }
+    }
+}
+
+extension FriendsRoute: NavigationRoute {
+    /// A profile is the same screen whatever name it was opened under.
+    func showsSameScreen(as other: FriendsRoute) -> Bool {
+        switch (self, other) {
+        case (.detail(let a, _), .detail(let b, _)): a == b
+        default: self == other
         }
     }
 }
@@ -51,12 +66,14 @@ enum FriendsRoute: Hashable {
 struct FriendsTabView: View {
     @Environment(DeepLinkRouter.self) private var deepLinks
     @State private var path: [FriendsRoute] = []
+    /// Open requests, for listing the ones a friend is in on their profile.
+    @State private var openRequests = OpenRequestsModel()
 
     var body: some View {
         NavigationStack(path: $path) {
             MyFriendsView(
                 onSelectFriend: { user in
-                    path.append(.detail(uid: user.uid, name: user.name))
+                    path.navigate(to: .detail(uid: user.uid, name: user.name))
                 },
                 onTapRequests: { path.append(.requests) },
                 onTapAddFriends: { path.append(.addFriends) }
@@ -99,7 +116,7 @@ struct FriendsTabView: View {
                 onImportContacts: { path.append(.importContacts) }
             )
         case .importContacts:
-            ImportContactsView(onSelect: { path.append(.verify(phoneNumber: $0)) })
+            ImportContactsView(onSelect: { path.append(.verifyUID($0)) })
         case .verify(let phoneNumber):
             FriendVerifyView(phoneNumber: phoneNumber, onFinished: { path.removeAll() })
         case .verifyHandle(let handle):
@@ -107,11 +124,54 @@ struct FriendsTabView: View {
         case .verifyUID(let uid):
             FriendVerifyView(uid: uid, onFinished: { path.removeAll() })
         case .detail(let uid, let name):
-            FriendDetailView(uid: uid, name: name) { user in
-                path.append(.boredActivity(.friend(uid: user.uid, name: user.name)))
+            FriendDetailView(
+                uid: uid,
+                name: name,
+                openRequests: openRequests,
+                onOpenRequest: { path.navigate(to: .request(requestID: $0.id)) },
+                onQuickBored: { user in
+                    path.append(.boredActivity(.friend(uid: user.uid, name: user.name)))
+                },
+                onOpenGroup: { path.navigate(to: .group(groupID: $0.groupID)) }
+            )
+        case .group(let groupID):
+            GroupDetailView(
+                groupID: groupID,
+                openRequests: openRequests,
+                onOpenRequest: { path.navigate(to: .request(requestID: $0.id)) },
+                onOpenFriend: { path.navigate(to: .detail(uid: $0.uid, name: $0.name)) },
+                onOpenStranger: { path.navigate(to: .verify(phoneNumber: $0.phoneNumber)) },
+                onQuickBored: { group in
+                    path.append(.boredActivity(.group(
+                        groupID: group.groupID,
+                        name: group.name,
+                        people: group.people ?? []
+                    )))
+                }
+            )
+        case .request(let requestID):
+            if let item = openRequests.items.first(where: { $0.id == requestID }) {
+                RequestDetailView(
+                    group: item.group,
+                    request: item.request,
+                    onOpenFriend: { path.navigate(to: .detail(uid: $0.uid, name: $0.name)) },
+                    onOpenStranger: { path.navigate(to: .verify(phoneNumber: $0.phoneNumber)) },
+                    // Popped before the item goes, so this destination isn't
+                    // rebuilt against a request that no longer exists.
+                    onExpired: {
+                        path.pop(.request(requestID: requestID))
+                        openRequests.remove(requestID: requestID)
+                    },
+                    onExtended: { openRequests.updateExpiry(requestID: requestID, to: $0) }
+                )
             }
         case .boredActivity(let preselection):
-            ActivityView(onSelect: { path.append(.boredRecipients(mood: $0, preselection: preselection)) })
+            ActivityView(
+                onSelect: { path.append(.boredRecipients(mood: $0, preselection: preselection)) },
+                onMakeOwn: { path.append(.boredCustom(preselection)) }
+            )
+        case .boredCustom(let preselection):
+            CustomRequestView(onNext: { path.append(.boredRecipients(mood: $0, preselection: preselection)) })
         case .boredRecipients(let mood, let preselection):
             FriendSelectionView(mood: mood, preselection: preselection) { groups, friends, options in
                 path.append(.boredSending(SendRequest(
@@ -280,6 +340,7 @@ struct AddFriendsView: View {
 
     @State private var mode: SearchMode = .handle
     @State private var phoneNumber = ""
+    @State private var phoneRegion = PhoneNumbers.defaultRegion
     @State private var handle = ""
     @State private var errorTitle = ""
     @State private var errorMessage = ""
@@ -316,7 +377,7 @@ struct AddFriendsView: View {
                     .frame(height: 40)
                     .onboardingField()
                 case .phone:
-                    PhoneNumberFieldView(text: $phoneNumber, onSubmit: search)
+                    PhoneNumberFieldView(text: $phoneNumber, region: $phoneRegion, onSubmit: search)
                         .frame(height: 40)
                         .onboardingField()
                         .accessibilityLabel("friend's phone number")
@@ -374,16 +435,17 @@ struct AddFriendsView: View {
         // Asked of the numbering plan rather than of the string. The old
         // check was a "+" prefix, which passed "+" followed by anything and
         // failed a perfectly good number typed without a country code.
-        guard PhoneNumbers.isValid(entered) else {
+        // Read as a number from whichever country the field's flag shows.
+        guard let e164 = PhoneNumbers.e164(entered, region: phoneRegion) else {
             return fail("incorrect formatting", "that doesn't look like a phone number we can reach. check the country and try again.")
         }
-        guard !PhoneNumbers.same(entered, SecureStorage.phoneNumber ?? "") else {
+        guard !PhoneNumbers.same(e164, SecureStorage.phoneNumber ?? "") else {
             return fail("slow your roll", ExplicitMode.flair("you can't add yourself as a friend.\nmaybe try making real ones?", "you can't add yourself as a friend.\nwe know you're all you've got, but still."))
         }
 
         // Handed on in E.164 so the next screen searches for a number rather
         // than for the particular way this one was typed.
-        onSearch(PhoneNumbers.e164(entered) ?? entered)
+        onSearch(e164)
     }
 
     private func fail(_ title: String, _ message: String) {
@@ -609,12 +671,22 @@ struct FriendVerifyView: View {
 struct FriendDetailView: View {
     let uid: String
     let name: String
+    /// The tab's open requests, so the ones this person is part of can be
+    /// listed under their details. Absent where there's nowhere to open them.
+    var openRequests: OpenRequestsModel?
+    var onOpenRequest: (OpenRequestsModel.Item) -> Void = { _ in }
     /// Starts a bored request aimed at this person. Absent where there's
     /// nowhere to run the flow.
     var onQuickBored: ((User) -> Void)?
+    /// Opens one of the groups you're both in. Absent where there's nowhere
+    /// to open it, in which case the groups are still listed, just not
+    /// tappable.
+    var onOpenGroup: ((FriendGroup) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
     @State private var user: User?
+    /// The groups you share with them, read from the local cache.
+    @State private var sharedGroups: [FriendGroup] = []
     @State private var isLoading = true
     @State private var alert: (title: String, message: String)?
     @State private var showAlert = false
@@ -653,6 +725,8 @@ struct FriendDetailView: View {
                 }
             }
         .task { await load() }
+        .task { await openRequests?.load() }
+        .task { loadSharedGroups() }
         .tint(.wtmDarkBlue)
         .wtmAlert(
             alert?.title ?? "",
@@ -673,6 +747,23 @@ struct FriendDetailView: View {
                     facts(about: user)
                         .padding(.leading, sideInsets.leading)
                         .padding(.trailing, sideInsets.trailing)
+
+                    if let openRequests {
+                        ActiveRequestsSection(items: openRequests.items(including: uid), onOpen: onOpenRequest)
+                            .padding(.horizontal, WTMLayout.sideMargin)
+                            .padding(.bottom, 24)
+                            .padding(.leading, sideInsets.leading)
+                            .padding(.trailing, sideInsets.trailing)
+                    }
+
+                    if !sharedGroups.isEmpty {
+                        sharedGroupsSection
+                            // Clear of the fade when there's no facts card
+                            // above to hold it off.
+                            .padding(.top, factRows(for: user).isEmpty ? 32 : 0)
+                            .padding(.leading, sideInsets.leading)
+                            .padding(.trailing, sideInsets.trailing)
+                    }
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -692,19 +783,40 @@ struct FriendDetailView: View {
     /// Tips aren't among them: the stars under their name already say it, and
     /// spelling it out again a few points below was the same fact twice. Tap
     /// the stars for what they mean.
+    @ViewBuilder
     private func facts(about user: User) -> some View {
+        let rows = factRows(for: user)
+        // A hidden number can leave nothing to list, and an empty card reads
+        // as a bug.
+        if !rows.isEmpty {
+            factsCard(rows)
+        }
+    }
+
+    /// Built as a list first so the dividers only go between rows that are
+    /// actually there, whichever of them someone has.
+    private func factRows(for user: User) -> [(icon: String, text: String)] {
+        var rows: [(icon: String, text: String)] = []
+        if let handle = user.handle {
+            // The "at" icon already says it's a handle, so no "@" in the text.
+            rows.append(("at", handle))
+        }
+        if !user.hidesPhoneNumber {
+            rows.append(("phone", user.phoneNumber))
+        }
+        if !user.joinedTime.isEmpty {
+            rows.append(("calendar", "joined \(user.joinedTime.lowercased())"))
+        }
+        return rows
+    }
+
+    private func factsCard(_ rows: [(icon: String, text: String)]) -> some View {
         VStack(spacing: 0) {
-            if let handle = user.handle {
-                // The "at" icon already says it's a handle, so no "@" in the text.
-                factRow(icon: "at", text: handle)
-                Divider().padding(.leading, 54)
-            }
-
-            factRow(icon: "phone", text: user.phoneNumber)
-
-            if !user.joinedTime.isEmpty {
-                Divider().padding(.leading, 54)
-                factRow(icon: "calendar", text: "joined \(user.joinedTime.lowercased())")
+            ForEach(rows.indices, id: \.self) { index in
+                if index > 0 {
+                    Divider().padding(.leading, 54)
+                }
+                factRow(icon: rows[index].icon, text: rows[index].text)
             }
         }
         .padding(.vertical, 4)
@@ -735,6 +847,88 @@ struct FriendDetailView: View {
         .padding(.horizontal, 14)
         .frame(minHeight: 46)
         .accessibilityElement(children: .combine)
+    }
+
+    /// The groups you're both in, under the same small header the open
+    /// requests use, as one card with a row per group.
+    private var sharedGroupsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("groups you're both in")
+                .font(.wtmBold(13, relativeTo: .caption))
+                .foregroundStyle(Color.wtmSecondaryLabel)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 0) {
+                ForEach(sharedGroups.indices, id: \.self) { index in
+                    if index > 0 {
+                        Divider().padding(.leading, 54)
+                    }
+                    sharedGroupRow(sharedGroups[index])
+                }
+            }
+            .padding(.vertical, 4)
+            .background(Color.wtmGroupedCard)
+            .clipShape(RoundedRectangle(cornerRadius: WTMLayout.cardCornerRadius))
+        }
+        .padding(.horizontal, WTMLayout.sideMargin)
+        .padding(.bottom, 24)
+    }
+
+    @ViewBuilder
+    private func sharedGroupRow(_ group: FriendGroup) -> some View {
+        if let onOpenGroup {
+            Button { onOpenGroup(group) } label: {
+                sharedGroupLabel(group, showsChevron: true)
+            }
+            .buttonStyle(.plain)
+        } else {
+            sharedGroupLabel(group, showsChevron: false)
+        }
+    }
+
+    private func sharedGroupLabel(_ group: FriendGroup, showsChevron: Bool) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "person.3")
+                .font(.system(size: 16, weight: .regular))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.wtmDarkBlue)
+                .frame(width: 26)
+
+            Text(group.name.lowercased())
+                .font(.wtmRegular(17, relativeTo: .body))
+                .foregroundStyle(Color.wtmDarkBlue)
+                .lineLimit(1)
+
+            Spacer(minLength: 8)
+
+            Text(peopleCountText(group))
+                .font(.wtmThin(13, relativeTo: .footnote))
+                .foregroundStyle(Color.wtmSecondaryLabel)
+
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func peopleCountText(_ group: FriendGroup) -> String {
+        let count = group.people?.count ?? 0
+        return count == 1 ? "1 person" : "\(count) people"
+    }
+
+    /// From the cache the groups tab keeps, so this costs no network trip.
+    /// Direct groups are already left out of it; they're just the two of you.
+    private func loadSharedGroups() {
+        sharedGroups = LocalCacheManager.shared.cachedFriendGroups()
+            .filter { $0.people?.contains(uid) == true }
     }
 
     private func load() async {
@@ -897,6 +1091,7 @@ private struct PersonDetailLayout<Footer: View>: View {
                     ProfileHeroCard(
                         name: user.name.lowercased(),
                         details: details(for: user),
+                        copyableDetails: user.hidesPhoneNumber ? [] : [user.phoneNumber],
                         tips: user.tips,
                         status: Status(loaded: user.status),
                         substatus: user.substatus
@@ -917,7 +1112,7 @@ private struct PersonDetailLayout<Footer: View>: View {
     /// fetched whole — the cached copies the friends list renders from don't
     /// carry it, and a bare "joined" with nothing after it reads as a bug.
     private func details(for user: User) -> [String] {
-        var lines = [user.phoneNumber]
+        var lines = user.hidesPhoneNumber ? [] : [user.phoneNumber]
         if let handle = user.handle {
             lines.insert(Handles.display(handle), at: 0)
         }

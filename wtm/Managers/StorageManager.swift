@@ -72,7 +72,34 @@ final class StorageManager: @unchecked Sendable {
 
 // MARK: - Async/Await API
 extension StorageManager {
-    
+
+    /// Uploads the picture on a custom request and returns its download URL.
+    ///
+    /// Filed under the sender's uid so Storage rules can limit writes to your
+    /// own folder. The name comes from the send, so a retried send overwrites
+    /// its own upload rather than leaving a second copy behind.
+    public func uploadRequestImage(_ data: Data, uid: String, fileName: String) async throws -> String {
+        let metadata = StorageMetadata()
+        metadata.contentType = "image/jpeg"
+        // Never replaced in place (each send gets its own file), so the same
+        // long cache life as avatars is safe here.
+        metadata.cacheControl = "public, max-age=604800"
+
+        let ref = storage.child("request images/\(uid)/\(fileName).jpg")
+        do {
+            _ = try await ref.putDataAsync(data, metadata: metadata)
+        } catch {
+            Log.storage.error("Failed to upload request image: \(error.localizedDescription, privacy: .public)")
+            throw StorageErrors.failedToUpload
+        }
+        do {
+            return try await ref.downloadURL().absoluteString
+        } catch {
+            Log.storage.error("Failed to get request image URL: \(error.localizedDescription, privacy: .public)")
+            throw StorageErrors.failedToGetDownloadURL
+        }
+    }
+
     public func uploadProfilePicture(with data: Data, fileName: String) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             uploadProfilePicture(with: data, fileName: fileName) { result in

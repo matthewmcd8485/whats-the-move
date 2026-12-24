@@ -93,6 +93,9 @@ enum OnboardingError: LocalizedError {
 final class OnboardingModel {
     // Entered by the person signing up.
     var phoneNumber = ""
+    /// The country picked in the phone field, used to read a number typed
+    /// without its dialling code.
+    var phoneRegion = PhoneNumbers.defaultRegion
     var verificationCode = ""
     var name = ""
     /// The handle picked on the handle step, normalised and checked, or nil
@@ -125,7 +128,7 @@ final class OnboardingModel {
         // like "+1 (630) 870-6109". Firebase wants E.164 and so does every
         // comparison the app makes later, so the number is normalized once
         // here and the formatted version is never stored.
-        guard let e164 = PhoneNumbers.e164(entered) else {
+        guard let e164 = PhoneNumbers.e164(entered, region: phoneRegion) else {
             throw OnboardingError.invalidPhoneNumber
         }
 
