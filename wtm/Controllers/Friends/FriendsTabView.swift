@@ -1015,7 +1015,10 @@ private struct FriendProfileHeader: View {
     /// straight to `.success`, so there's nothing to dissolve.
     @ViewBuilder
     private var photo: some View {
-        if let url = RemoteAvatarView.pictureURL(from: user.profileImageURL) {
+        if let vibe = CustomVibe(profileImageURL: user.profileImageURL) {
+            // A vibe picture draws live rather than as its still copy.
+            HomemadeArtwork(vibe: vibe, animated: true)
+        } else if let url = RemoteAvatarView.pictureURL(from: user.profileImageURL) {
             CachedImage(
                 url: url,
                 transaction: Transaction(animation: .easeInOut(duration: 0.45))

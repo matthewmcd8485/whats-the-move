@@ -63,7 +63,7 @@ struct AboutThisAppView: View {
                 }
 
                 VStack(spacing: 6) {
-                    Text((explicit ? "tell me how talented i am. lie if you have to." : "tell me how talented i am!"))
+                    Text("tell me how talented i am!")
                         .font(.custom("SuperBasic-Bold", size: 15))
                         .foregroundStyle(Color("secondaryWhite"))
                     Button(action: reviewTapped) {

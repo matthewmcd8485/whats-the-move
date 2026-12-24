@@ -31,6 +31,7 @@ final class PictureEditModel {
 
     /// Loads whatever is already cached on device.
     func loadExisting() async {
+        vibe = CustomVibe(profileImageURL: UserDefaults.standard.string(forKey: "profileImageURL"))
         if let warm = ImageStoreManager.shared.cachedImage(forKey: "profileImage") {
             image = warm
             return
@@ -47,6 +48,27 @@ final class PictureEditModel {
             return
         }
         image = picked.squaredForAvatar()
+        vibe = nil
+        state = .idle
+    }
+
+    /// The vibe picked in place of a photo, if any. Ringed on its swatch.
+    var vibe: CustomVibe?
+
+    /// Paints the vibe's gradient into a square image, so it uploads and
+    /// shows up for friends exactly the way a photo does.
+    func apply(vibe: CustomVibe) {
+        let renderer = ImageRenderer(
+            content: HomemadeArtwork(vibe: vibe)
+                .frame(width: 400, height: 400)
+        )
+        renderer.scale = 1
+        guard let rendered = renderer.uiImage else {
+            state = .failed("we couldn't paint that vibe. try another one?")
+            return
+        }
+        image = rendered
+        self.vibe = vibe
         state = .idle
     }
 
@@ -67,10 +89,14 @@ final class PictureEditModel {
 
         state = .saving
         do {
-            let url = try await StorageManager.shared.uploadProfilePicture(
+            let uploadedURL = try await StorageManager.shared.uploadProfilePicture(
                 with: data,
                 fileName: "\(uid) - profile image.png"
             )
+            // A vibe still uploads its still copy, for older builds and
+            // notifications, but the stored URL is tagged so this build
+            // draws it animated everywhere.
+            let url = vibe?.tagging(uploadedURL) ?? uploadedURL
             UserDefaults.standard.set(url, forKey: "profileImageURL")
             DatabaseManager.shared.updateUserProfileImageURL(uid: uid, url: url)
             ImageStoreManager.shared.store(image: sized, forKey: "profileImage")
@@ -105,7 +131,7 @@ struct PictureEditView: View {
     var body: some View {
         ScreenScaffold(
             title: "edit your\nprofile picture",
-            subtitle: (explicit ? "give us your best.\n\nwe've seen your best. no pressure, but please do better." : "give us your best.\n\nlet's be real, though, your best is probably still pretty bad.")
+            subtitle: (explicit ? "jeez, you're ugly." : "give us your best.\n\nlet's be real, though, your best is probably still pretty bad.")
         ) {
             VStack(spacing: 20) {
                 PhotosPicker(selection: $pickerItem, matching: .images) {
@@ -115,6 +141,8 @@ struct PictureEditView: View {
                 .accessibilityLabel("choose a photo")
 
                 statusLine
+
+                vibeRow
 
                 PrimaryActionButton(title: "save") {
                     Task { await model.save() }
@@ -145,7 +173,11 @@ struct PictureEditView: View {
 
     private var avatar: some View {
         Group {
-            if let image = model.image {
+            if let vibe = model.vibe {
+                HomemadeArtwork(vibe: vibe, animated: true)
+                    .frame(width: Self.avatarSize, height: Self.avatarSize)
+                    .clipShape(.circle)
+            } else if let image = model.image {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
@@ -183,6 +215,59 @@ struct PictureEditView: View {
             .symbolRenderingMode(.hierarchical)
             .foregroundStyle(Color.wtmDarkBlue)
             .padding(30)
+    }
+
+    // MARK: - Vibes
+
+    private static let swatchSize: CGFloat = 42
+
+    /// The homemade-request gradients, offered as a profile pic for anyone
+    /// who'd rather not show their face. Same swatches as the composer.
+    private var vibeRow: some View {
+        VStack(spacing: 10) {
+            Text(explicit ? "or hide that face behind a vibe" : "or pick a vibe instead")
+                .font(.wtmBold(15, relativeTo: .subheadline))
+                .foregroundStyle(Color.wtmDarkBlue)
+
+            HStack(spacing: 0) {
+                ForEach(CustomVibe.allCases) { option in
+                    let isSelected = model.vibe == option
+                    Button {
+                        pickerItem = nil
+                        withAnimation(.snappy(duration: 0.25)) { model.apply(vibe: option) }
+                    } label: {
+                        VStack(spacing: 6) {
+                            HomemadeArtwork(vibe: option)
+                                .frame(width: Self.swatchSize, height: Self.swatchSize)
+                                .clipShape(.circle)
+                                .padding(4)
+                                .overlay {
+                                    Circle()
+                                        .strokeBorder(option.accent, lineWidth: isSelected ? 2.5 : 0)
+                                }
+                                .scaleEffect(isSelected ? 1 : 0.9)
+                            Text(vibeName(option))
+                                .font(.wtmBold(11, relativeTo: .caption2))
+                                .foregroundStyle(isSelected ? option.accent : Color.wtmSecondaryLabel)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(vibeName(option))
+                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: model.vibe)
+    }
+
+    /// The composer's names are explicit ("piss", "red flag"), so everyone
+    /// else just gets the colour.
+    private func vibeName(_ vibe: CustomVibe) -> String {
+        explicit ? vibe.label : vibe.rawValue
     }
 
     @ViewBuilder

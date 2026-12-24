@@ -252,7 +252,10 @@ struct RemoteAvatarView: View {
 
     var body: some View {
         Group {
-            if let url = directURL ?? resolved {
+            if let vibe = CustomVibe(profileImageURL: urlString) {
+                // A vibe picture draws live rather than as its still copy.
+                HomemadeArtwork(vibe: vibe, animated: true)
+            } else if let url = directURL ?? resolved {
                 CachedImage(url: url) { phase in
                     switch phase {
                     case .success(let image):
@@ -784,7 +787,7 @@ struct ActivityArtwork: View {
                         .scaledToFill()
                         .accessibilityHidden(true)
                 } else {
-                    HomemadeArtwork(vibe: vibe)
+                    HomemadeArtwork(vibe: vibe, animated: true)
                 }
             }
         } else if let mood = NotificationTitle(rawValue: activity) {
@@ -805,9 +808,9 @@ struct ActivityArtwork: View {
 /// composer's preview with no picture, and a custom request sent without one.
 ///
 /// Built from the vibe's pinned colours so white type holds on it in both
-/// appearances. `animated` drifts the middle of the mesh around; it's left
-/// off for request cards, where a list full of them would all be redrawing
-/// every frame, and for anyone with Reduce Motion on.
+/// appearances. `animated` drifts the middle of the mesh around; it's on
+/// wherever a vibe is shown live (requests, vibe profile pictures) and always
+/// off for anyone with Reduce Motion on.
 struct HomemadeArtwork: View {
     var vibe: CustomVibe = .purple
     var animated = false
@@ -852,6 +855,31 @@ struct HomemadeArtwork: View {
                 vivid, shadow, deep
             ]
         )
+    }
+}
+
+// MARK: - Vibe profile pictures
+
+extension CustomVibe {
+    /// Marks a profile picture's URL as a vibe rather than a photo.
+    ///
+    /// A fragment, so it never reaches the server: older builds, the backend
+    /// and the notification extensions all fetch the still copy that was
+    /// uploaded alongside it, while this build spots the tag and draws the
+    /// live gradient instead. Riding on the URL means it reaches every place
+    /// an avatar is shown without a new field to copy around.
+    private static let urlTag = "#vibe="
+
+    /// The vibe a stored profile picture URL was tagged with, if any.
+    init?(profileImageURL: String?) {
+        guard let profileImageURL,
+              let range = profileImageURL.range(of: Self.urlTag, options: .backwards) else { return nil }
+        self.init(rawValue: String(profileImageURL[range.upperBound...]))
+    }
+
+    /// The download URL with this vibe's tag on the end.
+    func tagging(_ url: String) -> String {
+        url + Self.urlTag + rawValue
     }
 }
 

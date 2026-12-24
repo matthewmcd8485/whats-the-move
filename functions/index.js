@@ -38,16 +38,28 @@
  *
  * - `deleteEmptyGroup` (group update) — once the last member leaves a group,
  *   deletes it and every bored request sent to it.
+ *
+ * - `deleteRequestImage` (request delete) — once the last request using a
+ *   custom request's photo is gone (usually to the TTL policy), deletes the
+ *   photo from Storage.
+ *
+ * - `deleteUserFiles` (Auth user delete) — removes a deleted account's
+ *   profile picture and custom request photos from Storage.
  */
 
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { getMessaging } = require("firebase-admin/messaging");
+const { getStorage } = require("firebase-admin/storage");
 const {
   onDocumentCreated,
   onDocumentUpdated,
+  onDocumentDeleted,
   onDocumentUpdatedWithAuthContext,
 } = require("firebase-functions/v2/firestore");
+// Auth deletion triggers only exist in the v1 API; v2 has blocking functions
+// for sign-up and sign-in but nothing that fires on delete.
+const functionsV1 = require("firebase-functions/v1");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { logger } = require("firebase-functions/v2");
 const { isExplicit: isExplicitText } = require("./profanity");
@@ -991,3 +1003,77 @@ exports.deleteEmptyGroup = onDocumentUpdated(
     logger.info("Deleted empty group", { groupId, requestsDeleted: requests.size });
   },
 );
+
+// MARK: - Storage cleanup
+
+/** Storage folders the app writes to. Must match `StorageManager` in the app. */
+const STORAGE_PATHS = {
+  profileImage: (uid) => `profile images/${uid} - profile image.png`,
+  requestImagesFolder: (uid) => `request images/${uid}/`,
+  requestImagesRoot: "request images/",
+};
+
+/**
+ * The object path inside a Firebase Storage download URL, e.g.
+ * `request images/<uid>/<send id>.jpg`, or null for anything else.
+ */
+function storagePathFromURL(url) {
+  if (typeof url !== "string") return null;
+  try {
+    const match = new URL(url).pathname.match(/\/o\/(.+)$/);
+    return match ? decodeURIComponent(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Deletes a custom request's photo once the last request using it is gone.
+ *
+ * Requests are removed by the TTL policy on `Expires At` (and by
+ * `deleteEmptyGroup`), which deletes server side, so there's no client around
+ * to clean up after them. One send writes a request per group but uploads the
+ * photo once, and the sender can extend one of those requests without the
+ * others, so the photo stays until no request points at it. Whichever request
+ * goes last sees none left and deletes it.
+ */
+exports.deleteRequestImage = onDocumentDeleted(
+  { document: REQUEST_DOCUMENT, region: REGION },
+  async (event) => {
+    const data = event.data ? event.data.data() : null;
+    if (!data || data[REQUEST_FIELDS.custom] !== true) return;
+
+    const url = data[REQUEST_FIELDS.imageURL];
+    const path = storagePathFromURL(url);
+    // Only ever the custom request folder: a request that borrowed one of the
+    // built-in pictures points at the shared activity art, which stays.
+    if (!path || !path.startsWith(STORAGE_PATHS.requestImagesRoot)) return;
+
+    const stillUsed = await getFirestore()
+      .collection(COLLECTIONS.boredRequests)
+      .where(REQUEST_FIELDS.imageURL, "==", url)
+      .limit(1)
+      .get();
+    if (!stillUsed.empty) return;
+
+    await getStorage().bucket().file(path).delete({ ignoreNotFound: true });
+    logger.info("Deleted custom request image", { requestId: event.params.requestId, path });
+  },
+);
+
+/**
+ * Removes everything a deleted account left in Storage: its profile picture
+ * and every custom request photo it uploaded. Runs once the Auth user is
+ * gone, which is the last step of deleting an account in the app.
+ */
+exports.deleteUserFiles = functionsV1
+  .region(REGION)
+  .auth.user()
+  .onDelete(async (user) => {
+    const bucket = getStorage().bucket();
+    await Promise.all([
+      bucket.file(STORAGE_PATHS.profileImage(user.uid)).delete({ ignoreNotFound: true }),
+      bucket.deleteFiles({ prefix: STORAGE_PATHS.requestImagesFolder(user.uid) }),
+    ]);
+    logger.info("Deleted a removed account's files", { uid: user.uid });
+  });

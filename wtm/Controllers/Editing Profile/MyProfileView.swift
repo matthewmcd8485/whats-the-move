@@ -30,6 +30,8 @@ final class MyProfileModel {
     var status: Status = .available
     var substatus = ""
     var profileImage: UIImage?
+    /// Set when your picture is a vibe, so the banner draws it live.
+    var vibe: CustomVibe?
     /// Trips to the tip jar, drawn as stars on the card.
     var tips = 0
     /// Your handle, without the "@". Nil until you pick one.
@@ -63,6 +65,7 @@ final class MyProfileModel {
         // moment a tip goes through, so the star doesn't wait for a sync.
         tips = ProfileSyncManager.localTipCount
         handle = Handles.mine
+        vibe = CustomVibe(profileImageURL: defaults.string(forKey: "profileImageURL"))
 
         let raw = defaults.string(forKey: "status") ?? Status.available.rawValue
         // Anything unrecognised is treated as do-not-disturb, matching the old
@@ -301,7 +304,10 @@ struct MyProfileView: View {
         ZStack {
             Color.wtmDarkBlue
 
-            if let image = model.profileImage {
+            if let vibe = model.vibe {
+                HomemadeArtwork(vibe: vibe, animated: true)
+                    .transition(.opacity)
+            } else if let image = model.profileImage {
                 // The size comes from the clear layer, not from the picture.
                 // A `scaledToFill` image reports the size it grew to, and a
                 // frame around it takes the larger of that and what was
